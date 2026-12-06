@@ -38,6 +38,7 @@ Path(DB_FILE).parent.mkdir(parents=True, exist_ok=True)
 db = sqlite3.connect(DB_FILE, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name TEXT, seen TEXT, PRIMARY KEY(chat,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+db.execute("CREATE TABLE IF NOT EXISTS dice_games (chat_id INTEGER PRIMARY KEY, target INTEGER NOT NULL, player1_id INTEGER NOT NULL, player1_name TEXT NOT NULL, player2_id INTEGER, player2_name TEXT, turn_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
 db.commit()
 ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY) if NOTION_KEY else None
@@ -264,91 +265,124 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
-    chat_id = update.effective_chat.id
+    chat = update.effective_chat
+    user = update.effective_user
 
-    if len(context.args) != 1 or not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= 6:
-        await msg.reply_text(
-            "🎲 အသုံးပြုပုံ: /dice နံပါတ်\n"
-            "ဥပမာ: /dice 4\n\n"
-            "1 ကနေ 6 အထိ မင်းရွေးပေးပါ။ အဲဒီနံပါတ်ကျတဲ့သူက မေးခွန်းဖြေရမယ်။"
-        )
+    if not is_group(chat):
+        await msg.reply_text("🎲 ဒီဂိမ်းကို Group ထဲမှာပဲ ကစားနိုင်ပါတယ်။")
         return
 
-    target = int(context.args[0])
-    await msg.reply_text(
-        f"🎲 Dice Truth Challenge စပြီ!\n"
-        f"သတ်မှတ်နံပါတ်: {target}\n"
-        "မင်းနဲ့ Redoom Bot အံစာလှိမ့်နေပြီ..."
-    )
-
-    player_roll = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
-    bot_roll = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
-    player_value = player_roll.dice.value
-    bot_value = bot_roll.dice.value
-
-    player_lost = player_value == target
-    bot_lost = bot_value == target
-
-    if player_lost and bot_lost:
-        result = (
-            f"😵 နှစ်ယောက်လုံး {target} ကျသွားတယ်!\n"
-            "ဒီတစ်ကြိမ်မှာ မင်းက အရင်ဖြေရမယ်။"
+    # /dice 4 starts a new two-player game. The starter takes the first roll.
+    if context.args:
+        if len(context.args) != 1 or not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= 6:
+            await msg.reply_text("အသုံးပြုပုံ: /dice 1 မှ 6 အထိ\nဥပမာ: /dice 4")
+            return
+        target = int(context.args[0])
+        db.execute(
+            "INSERT INTO dice_games(chat_id,target,player1_id,player1_name,player2_id,player2_name,turn_id,active) "
+            "VALUES(?,?,?,?,NULL,NULL,?,1) ON CONFLICT(chat_id) DO UPDATE SET "
+            "target=excluded.target,player1_id=excluded.player1_id,player1_name=excluded.player1_name,"
+            "player2_id=NULL,player2_name=NULL,turn_id=excluded.turn_id,active=1",
+            (chat.id, target, user.id, user.full_name, user.id)
         )
-        ask_player = True
-    elif player_lost:
-        result = f"💥 မင်း {target} ကျသွားလို့ ရှုံးတယ်။ မေးခွန်းဖြေရတော့မယ်!"
-        ask_player = True
-    elif bot_lost:
-        result = f"🤖 Redoom Bot က {target} ကျသွားလို့ ရှုံးတယ်။ ဒီတစ်ကြိမ် မင်းနိုင်တယ်!"
-        ask_player = False
+        db.commit()
+        await msg.reply_text(
+            f"🎲 Dice Challenge စပြီ!\nသတ်မှတ်နံပါတ်: {target}\n"
+            f"အရင်ဆုံး {user.full_name} လှည့်မယ်။\n"
+            "နောက်တစ်ယောက်က သူ့အလှည့်ရောက်မှ /dice လို့ပို့ပါ။"
+        )
     else:
-        result = f"😎 {target} မကျဘူး။ ဒီတစ်ကြိမ် အရှုံးမရှိဘူး။ ထပ်လှိမ့်လို့ရတယ်။"
-        ask_player = False
+        row = db.execute(
+            "SELECT target,player1_id,player1_name,player2_id,player2_name,turn_id,active "
+            "FROM dice_games WHERE chat_id=?", (chat.id,)
+        ).fetchone()
+        if not row or not row[6]:
+            await msg.reply_text("ဂိမ်းမစရသေးပါ။ /dice 4 လို့စတင်ပါ။")
+            return
 
-    await context.bot.send_message(
-        chat_id=chat_id,
-        text=(
-            f"မင်းရလဒ်: {player_value} 🎲\n"
-            f"Bot ရလဒ်: {bot_value} 🎲\n\n"
-            f"{result}"
+    row = db.execute(
+        "SELECT target,player1_id,player1_name,player2_id,player2_name,turn_id,active "
+        "FROM dice_games WHERE chat_id=?", (chat.id,)
+    ).fetchone()
+    target, p1_id, p1_name, p2_id, p2_name, turn_id, active = row
+
+    if not active:
+        await msg.reply_text("ဒီဂိမ်းပြီးသွားပါပြီ။ နောက်တစ်ပွဲစရန် /dice 1 မှ /dice 6 ကို သုံးပါ။")
+        return
+
+    if user.id == p1_id:
+        current_name = p1_name
+    elif p2_id is not None and user.id == p2_id:
+        current_name = p2_name
+    elif p2_id is None and user.id != p1_id:
+        p2_id, p2_name = user.id, user.full_name
+        db.execute(
+            "UPDATE dice_games SET player2_id=?,player2_name=?,turn_id=? WHERE chat_id=?",
+            (p2_id, p2_name, p2_id, chat.id)
         )
+        db.commit()
+        turn_id = p2_id
+        current_name = p2_name
+    else:
+        await msg.reply_text("ဒီပွဲမှာ ပါဝင်နေတဲ့ ကစားသမား ၂ ယောက်ပဲ လှည့်နိုင်ပါတယ်။")
+        return
+
+    if user.id != turn_id:
+        next_name = p1_name if turn_id == p1_id else (p2_name or "ဒုတိယကစားသမား")
+        await msg.reply_text(f"⏳ အခု {next_name} ရဲ့အလှည့်ပါ။ သူလှည့်ပြီးမှ မင်းလှည့်နိုင်မယ်။")
+        return
+
+    await context.bot.send_chat_action(chat.id, "typing")
+    dice_msg = await context.bot.send_dice(chat_id=chat.id, emoji="🎲")
+    value = dice_msg.dice.value
+    await context.bot.send_message(
+        chat_id=chat.id,
+        text=f"🎲 {current_name} ရလဒ်: {value}\nသတ်မှတ်နံပါတ်: {target}"
     )
 
-    if ask_player:
+    if value == target:
+        db.execute("UPDATE dice_games SET active=0 WHERE chat_id=?", (chat.id,))
+        db.commit()
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text=f"💥 {current_name} က {target} ကျသွားလို့ ရှုံးပြီ! AI မေးခွန်းဖြေရတော့မယ်။"
+        )
         try:
             question = await ask_ai(
-                db, chat_id,
-                "မြန်မာဘာသာဖြင့် အဖြေရခက်သော ဉာဏ်စမ်း/အတွေးအခေါ် မေးခွန်းတစ်ခုတည်း ထုတ်ပေးပါ။ "
-                "အထွေထွေဗဟုသုတ၊ logic သို့မဟုတ် သင်္ချာထဲမှ တစ်ခုကို ကျပန်းရွေးပါ။ "
-                "အဖြေကို မထည့်ပါနှင့်။ မေးခွန်းတိုတို၊ တိတိကျကျ ဖြစ်ပါစေ။"
+                db, chat.id,
+                "မြန်မာဘာသာဖြင့် အဖြေရခက်သော ဉာဏ်စမ်း၊ logic သို့မဟုတ် သင်္ချာမေးခွန်း "
+                "တစ်ခုတည်း ထုတ်ပေးပါ။ အဖြေမထည့်ပါနှင့်။ တိုတိုနှင့် တိတိကျကျရေးပါ။"
             )
             question = (question or "").strip()
         except Exception:
             log.exception("Dice challenge question generation failed")
             question = ""
-
         if not question:
             question = (
-                "မေးခွန်း: အခန်းတစ်ခန်းထဲမှာ မီးခွက် ၃ လုံးရှိပြီး အပြင်မှာ switch ၃ ခုရှိတယ်။ "
-                "အခန်းထဲကို တစ်ကြိမ်သာ ဝင်ခွင့်ရှိရင် switch တစ်ခုစီက ဘယ်မီးခွက်ကို ထိန်းချုပ်သလဲ "
-                "ဘယ်လိုသိနိုင်မလဲ။"
+                "မီးခွက် ၃ လုံးကို အပြင်ဘက်ရှိ switch ၃ ခုက ထိန်းချုပ်ထားတယ်။ "
+                "အခန်းထဲကို တစ်ကြိမ်သာ ဝင်ခွင့်ရှိရင် switch တစ်ခုစီနဲ့ မီးခွက်တစ်ခုစီ "
+                "ဘယ်လိုချိတ်ထားလဲ ဘယ်လိုသိနိုင်မလဲ။"
             )
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text=f"🧠 {current_name} အတွက် မေးခွန်း:\n\n{question[:3500]}\n\nဒီ Group ထဲမှာပဲ အဖြေပြန်ပါ။"
+        )
+        return
 
-        await context.bot.send_message(
-            chat_id=chat_id,
-            text="🧠 မင်းအတွက် ခက်ခဲတဲ့မေးခွန်းတစ်ခု!\n\n" + question[:3500] +
-                 "\n\nအဖြေကို ဒီ chat ထဲမှာ ပြန်ရေးပါ။"
-        )
-    elif not player_lost and not bot_lost:
-        await context.bot.send_message(
-            chat_id=chat_id,
-            text="ထပ်ကစားရန်: /dice " + str(target)
-        )
-    else:
-        await context.bot.send_message(
-            chat_id=chat_id,
-            text="နံပါတ်ပြောင်းပြီး ထပ်ကစားရန် /dice 1 မှ /dice 6 အထိ သုံးပါ။"
-        )
+    next_id = p2_id if user.id == p1_id else p1_id
+    next_name = p2_name if user.id == p1_id else p1_name
+    if next_id is None:
+        # Wait for another group member to join as player two.
+        next_id = 0
+        next_name = "ဒုတိယကစားသမား"
+    db.execute("UPDATE dice_games SET turn_id=? WHERE chat_id=?", (next_id, chat.id))
+    db.commit()
+    await context.bot.send_message(
+        chat_id=chat.id,
+        text=f"😎 {target} မကျဘူး။ အရှုံးမရှိသေးဘူး။\n"
+             f"နောက်အလှည့်: {next_name}\n"
+             "လှည့်ရန် /dice လို့ပို့ပါ။"
+    )
 
 
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
