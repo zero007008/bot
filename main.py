@@ -301,6 +301,40 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+def extract_song_request(text):
+    cleaned = text.strip()
+    # Remove common Annie/music request phrases; whatever remains is the requested title.
+    cleaned = re.sub(r"(?i)annie\s*music|annie|အန်နီ", " ", cleaned)
+    cleaned = re.sub(r"သီချင်း|သချင်း|သီခ်င္း|တစ်ပုဒ်လောက်|တစ်ပုဒ်|တပုဒ်လောက်|တပုဒ်|လောက်|ကနေ|ပေးပါ|ပို့ပေးပါ|ဖွင့်ပေးပါ|လိုချင်တယ်|လိုချင်လို့|တောင်းချင်တယ်", " ", cleaned)
+    cleaned = re.sub(r"[,။!?၊:：]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -")
+    return cleaned
+
+
+async def requested_song(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    song = " ".join(context.args).strip()
+    if not song:
+        await msg.reply_text("ဘယ်သီချင်းနာမည်ကို Annie ကနေ ပို့ပေးရမလဲ? သီချင်းနာမည် ဒါမှမဟုတ် YouTube link ပို့ပေးပါ။")
+        return
+    try:
+        await context.bot.send_chat_action(update.effective_chat.id, "upload_audio")
+        await send_music_track(context.bot, update.effective_chat.id, song, "တောင်းဆိုမှု")
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code == 403:
+            message = "Annie API Key မှားနေတယ်။ Railway Variables ထဲက ANNE_API ကို စစ်ပေးပါ။"
+        elif code == 429:
+            message = "Annie API ရဲ့ request limit ပြည့်နေတယ်။ နောက်မှ ထပ်စမ်းပါ။"
+        else:
+            message = f"Annie API က error ပြန်ပေးတယ် ({code})။ နောက်တစ်ခါ ထပ်စမ်းပါ။"
+        await msg.reply_text(message)
+        log.warning("On-demand AnnieMusic request failed with HTTP %s", code)
+    except Exception:
+        log.exception("On-demand AnnieMusic request failed")
+        await msg.reply_text("သီချင်းကို အခုမရယူနိုင်သေးဘူး။ သီချင်းနာမည် ဒါမှမဟုတ် link ကို ပြန်စမ်းပေးပါ။")
+
+
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "Bot: online\nNotion token: " + ("set" if notion else "missing") +
@@ -650,6 +684,32 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     prompt = msg.text.strip()
+    is_music_request = (
+        any(term in prompt.lower() for term in ("annie", "anniemusic", "အန်နီ"))
+        and any(term in prompt.lower() for term in ("သီချင်း", "သချင်း", "သီခ်င္း", "song", "သီချင်းလေး"))
+    )
+    if is_music_request:
+        song = extract_song_request(prompt)
+        if not song or song.lower() in {"က", "ကနေ", "ပို့", "ပေး", "တစ်ပုဒ်"}:
+            await msg.reply_text("ရတယ် 🎵 ဘယ်သီချင်းနာမည်လဲ? နာမည် ဒါမှမဟုတ် YouTube link ပို့ပေးပါ။")
+            return
+        try:
+            await context.bot.send_chat_action(chat.id, "upload_audio")
+            await send_music_track(context.bot, chat.id, song, "တောင်းဆိုမှု")
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code == 403:
+                reply = "Annie API Key ကို စစ်ပေးပါ။"
+            elif code == 429:
+                reply = "Annie API request limit ပြည့်နေတယ်။ နောက်မှ ထပ်စမ်းပါ။"
+            else:
+                reply = f"Annie API error ({code})။ နောက်မှ ထပ်စမ်းပါ။"
+            await msg.reply_text(reply)
+            log.warning("Group AnnieMusic request failed with HTTP %s", code)
+        except Exception:
+            log.exception("Group AnnieMusic request failed")
+            await msg.reply_text("အဲဒီသီချင်းကို အခုမရယူနိုင်သေးဘူး။ နာမည် ဒါမှမဟုတ် YouTube link ပြန်စမ်းပေးပါ။")
+        return
     if is_group(chat) and prompt == "🎲":
         await dice_game(update, context)
         return
@@ -728,6 +788,7 @@ def main():
     app.add_handler(CommandHandler("dice", dice_game))
     app.add_handler(CommandHandler("roll", dice_game))
     app.add_handler(CommandHandler("ask", ask))
+    app.add_handler(CommandHandler("song", requested_song))
     app.add_handler(CommandHandler("poll", create_poll))
     app.add_handler(CommandHandler("notion", search_notion))
     app.add_handler(CommandHandler("publish", publish))
