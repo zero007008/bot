@@ -4,14 +4,17 @@ import io
 import mimetypes
 import logging
 import os
+import random
+import re
 import sqlite3
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from notion_client import Client as NotionClient
 from ai_service import ask_ai, ensure_ai_tables, MODEL as AI_MODEL, API_KEY as AI_API_KEY
 from bridge_api import start_bridge_server
-from telegram import Update, ReactionTypeEmoji
+from telegram import Update, ReactionTypeEmoji, InputFile
 from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
@@ -28,6 +31,19 @@ DATA_SOURCE_ID = os.getenv("NOTION_DATA_SOURCE_ID", "").strip()
 PARENT_PAGE_ID = os.getenv("NOTION_PARENT_PAGE_ID", "").strip()
 TITLE_PROPERTY = os.getenv("NOTION_TITLE_PROPERTY", "Name").strip()
 GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
+ANNE_API = os.getenv("ANNE_API", "").strip()
+MUSIC_SONGS = [x.strip() for x in os.getenv("MUSIC_SONGS", "").split(";") if x.strip()] or [
+    "Kesariya - Arijit Singh", "Perfect - Ed Sheeran", "Until I Found You - Stephen Sanchez",
+    "Night Changes - One Direction", "A Thousand Years - Christina Perri",
+    "See You Again - Wiz Khalifa ft. Charlie Puth", "Photograph - Ed Sheeran",
+    "Love Story - Taylor Swift", "Someone You Loved - Lewis Capaldi",
+    "Let Her Go - Passenger", "Counting Stars - OneRepublic", "Faded - Alan Walker",
+    "Dandelions - Ruth B.", "Golden Hour - JVKE", "Die With A Smile - Lady Gaga Bruno Mars",
+    "Shape of You - Ed Sheeran", "Memories - Maroon 5",
+    "Lovely - Billie Eilish Khalid", "Attention - Charlie Puth",
+]
+MUSIC_TIMEZONE = ZoneInfo("Asia/Yangon")
+MUSIC_HOURS = (8, 13, 19)
 ADMINS = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip().lstrip("-").isdigit()}
 AUTO_REACT = os.getenv("AUTO_REACT", "true").lower() == "true"
 AUTO_SAVE = os.getenv("SYNC_GROUP_MESSAGES", "false").lower() == "true"
@@ -42,6 +58,7 @@ db = sqlite3.connect(DB_FILE, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name TEXT, seen TEXT, PRIMARY KEY(chat,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 db.execute("CREATE TABLE IF NOT EXISTS dice_games (chat_id INTEGER PRIMARY KEY, target INTEGER NOT NULL, player1_id INTEGER NOT NULL, player1_name TEXT NOT NULL, player2_id INTEGER, player2_name TEXT, turn_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
+db.execute("CREATE TABLE IF NOT EXISTS music_sent (run_date TEXT NOT NULL, slot TEXT NOT NULL, song TEXT NOT NULL, PRIMARY KEY(run_date,slot))")
 db.commit()
 ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY, notion_version="2025-09-03") if NOTION_KEY else None
@@ -180,6 +197,94 @@ def message_text(msg):
     return "\n".join(result) or "Telegram attachment"
 
 
+async def send_music_track(bot, target, song, slot_label):
+    if not ANNE_API:
+        raise RuntimeError("ANNE_API is missing in Railway Variables.")
+
+    url = "https://api.alonexraj.shop/download"
+    params = {"url": song, "type": "audio", "api_key": ANNE_API}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(150.0), follow_redirects=True) as client:
+        response = await client.get(url, params=params)
+        response.raise_for_status()
+
+    content_type = (response.headers.get("content-type") or "").lower()
+    audio_bytes = response.content
+    if not audio_bytes or "json" in content_type or content_type.startswith("text/"):
+        raise RuntimeError("AnnieMusic did not return an audio file.")
+    # Telegram Bot API cloud uploads are limited to 50 MB.
+    if len(audio_bytes) > 50 * 1024 * 1024:
+        raise RuntimeError("The audio file is larger than Telegram's 50 MB upload limit.")
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", song).strip("._")[:70] or "daily-song"
+    audio_file = InputFile(io.BytesIO(audio_bytes), filename=safe_name + ".m4a")
+    await bot.send_audio(
+        chat_id=target,
+        audio=audio_file,
+        title=song[:64],
+        caption="🎵 Redoom Music · " + slot_label,
+    )
+
+
+async def send_scheduled_song(app, run_at):
+    target = group_id()
+    if not target:
+        log.warning("Daily music skipped: GROUP_CHAT_ID is not set. Run /setgroup in the target group.")
+        return
+
+    run_date = run_at.date().isoformat()
+    slot = run_at.strftime("%H:%M")
+    if db.execute("SELECT 1 FROM music_sent WHERE run_date=? AND slot=?", (run_date, slot)).fetchone():
+        return
+
+    song = random.choice(MUSIC_SONGS)
+    try:
+        await send_music_track(app.bot, target, song, slot)
+        db.execute(
+            "INSERT OR IGNORE INTO music_sent(run_date,slot,song) VALUES(?,?,?)",
+            (run_date, slot, song),
+        )
+        db.commit()
+        log.info("Daily music sent: %s (%s %s)", song, run_date, slot)
+    except Exception:
+        log.exception("Daily music delivery failed for slot %s", slot)
+
+
+async def music_scheduler(app):
+    if not ANNE_API:
+        log.warning("Daily music scheduler disabled: set ANNE_API in Railway Variables.")
+        return
+
+    while True:
+        now = datetime.now(MUSIC_TIMEZONE)
+        candidates = [
+            now.replace(hour=hour, minute=0, second=0, microsecond=0)
+            for hour in MUSIC_HOURS
+        ]
+        next_run = next((item for item in candidates if item > now), None)
+        if next_run is None:
+            tomorrow = now.date().fromordinal(now.date().toordinal() + 1)
+            next_run = now.replace(
+                year=tomorrow.year, month=tomorrow.month, day=tomorrow.day,
+                hour=MUSIC_HOURS[0], minute=0, second=0, microsecond=0,
+            )
+        await asyncio.sleep(max(1, (next_run - datetime.now(MUSIC_TIMEZONE)).total_seconds()))
+        await send_scheduled_song(app, next_run)
+
+
+async def post_init(app):
+    app.bot_data["music_scheduler_task"] = asyncio.create_task(music_scheduler(app))
+
+
+async def post_shutdown(app):
+    task = app.bot_data.get("music_scheduler_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "Notion Group Bot is online.\n"
@@ -199,7 +304,9 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\nNotion destination: " + ("set" if DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID else "missing") +
         "\nGroup ID: " + (GROUP_ID or "auto/current group") +
         "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(AUTO_SAVE) +
-        "\nAI: " + ("ready" if AI_API_KEY else "API key missing") + "\nAI model: " + AI_MODEL
+        "\nAI: " + ("ready" if AI_API_KEY else "API key missing") + "\nAI model: " + AI_MODEL +
+        "\nDaily music: " + ("enabled" if ANNE_API else "ANNE_API missing") +
+        "\nMusic schedule: 08:00, 13:00, 19:00 (Asia/Yangon)"
     )
 
 
@@ -610,7 +717,7 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def main():
-    app = Application.builder().token(TOKEN).build()
+    app = Application.builder().token(TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
