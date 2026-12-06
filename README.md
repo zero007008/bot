@@ -6,7 +6,7 @@ Telegram group assistant connected to the Notion API.
 - /start and /help: show commands
 - /notion words: search Notion pages
 - /publish Title | content: create a Notion page (admin only)
-- /save: save a replied-to Telegram message or file metadata in Notion (admin only)
+- /save: save a replied-to Telegram message in Notion; Telegram photos and image documents are uploaded as actual Notion image files (admin only)
 - /broadcast message: send text to the configured group; reply to a media message with /broadcast to copy it
 - /all message: mention members who have already sent a message visible to the bot (admin only)
 - /status: show integration configuration
@@ -29,4 +29,4 @@ Mount a Railway Volume at /data to preserve the member list and AI conversation 
 Create an internal integration in Notion, copy its secret into Railway Variables, then share the destination page or database with that integration. Copy the database ID into NOTION_DATABASE_ID, or use NOTION_PARENT_PAGE_ID for a parent page.
 
 ## Limitations
-Telegram bots do not have a general API to enumerate every group member. /all mentions members who have sent a message visible to the bot since its member database was created. /save stores Telegram file metadata and file_id in Notion; it does not upload the binary file into Notion storage.
+Telegram bots do not have a general API to enumerate every group member. /all mentions members who have sent a message visible to the bot since its member database was created. /save downloads replied-to Telegram photos and image documents, uploads their binary contents through Notion's File Upload API, and attaches them to the saved Notion page. Other attachment types are currently saved as message metadata.
