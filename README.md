@@ -10,11 +10,14 @@ Telegram group assistant connected to the Notion API.
 - /broadcast message: send text to the configured group; reply to a media message with /broadcast to copy it
 - /all message: mention members who have already sent a message visible to the bot (admin only)
 - /status: show integration configuration
+- /ask question: ask Redoom AI
+- Private chat: send a message directly to talk with AI
+- Group chat: mention @RedoomBot or reply to one of its messages to ask AI
 
 ## Railway variables
-Set TELEGRAM_BOT_TOKEN and NOTION_API_KEY. Set either NOTION_DATABASE_ID or NOTION_PARENT_PAGE_ID. For a database, NOTION_TITLE_PROPERTY must exactly match its title column (default: Name). Set ADMIN_IDS to comma-separated numeric Telegram user IDs. Set GROUP_CHAT_ID to restrict the bot to one group. Set SYNC_GROUP_MESSAGES=true only if the group has been informed that messages will be copied into Notion; it defaults to false.
+Set TELEGRAM_BOT_TOKEN, OPENROUTER_API_KEY, and NOTION_API_KEY. OPENROUTER_MODEL defaults to `openrouter/free`; you can override it with a model available to your OpenRouter account. AI_SYSTEM_PROMPT is optional. Set either NOTION_DATABASE_ID or NOTION_PARENT_PAGE_ID. For a database, NOTION_TITLE_PROPERTY must exactly match its title column (default: Name). Set ADMIN_IDS to comma-separated numeric Telegram user IDs. Set GROUP_CHAT_ID to restrict the bot to one group. Set SYNC_GROUP_MESSAGES=true only if the group has been informed that messages will be copied into Notion; it defaults to false.
 
-Mount a Railway Volume at /data to preserve the member list after restarts.
+Mount a Railway Volume at /data to preserve the member list and AI conversation context after restarts. AI conversation history is kept per chat (up to the latest 40 messages); group AI only responds when mentioned or replied to.
 
 ## Telegram setup
 1. Create the bot using @BotFather and add it to your group.
