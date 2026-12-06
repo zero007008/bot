@@ -262,6 +262,26 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 
+async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    msg = update.effective_message
+    await msg.reply_text("🎲 အံစာဂိမ်း စပြီ! မင်းနဲ့ Redoom Bot ယှဉ်လှိမ့်မယ်။")
+    player_roll = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
+    bot_roll = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
+    player_value = player_roll.dice.value
+    bot_value = bot_roll.dice.value
+    if player_value > bot_value:
+        result = "🎉 မင်းနိုင်တယ်!"
+    elif player_value < bot_value:
+        result = "🤖 Redoom Bot နိုင်တယ်။ နောက်တစ်ကြိမ် ထပ်စမ်း!"
+    else:
+        result = "🤝 သရေကျတယ်!"
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=f"မင်းရလဒ်: {player_value} 🎲\\nBot ရလဒ်: {bot_value} 🎲\\n\\n{result}\\nထပ်ဆော့ရန် /dice"
+    )
+
+
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prompt = " ".join(context.args).strip()
     if not prompt:
@@ -399,6 +419,8 @@ def main():
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("setgroup", setgroup))
+    app.add_handler(CommandHandler("dice", dice_game))
+    app.add_handler(CommandHandler("roll", dice_game))
     app.add_handler(CommandHandler("ask", ask))
     app.add_handler(CommandHandler("poll", create_poll))
     app.add_handler(CommandHandler("notion", search_notion))
