@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from notion_client import Client as NotionClient
+from ai_service import ask_ai, ensure_ai_tables, MODEL as AI_MODEL, API_KEY as AI_API_KEY
 from telegram import Update, ReactionTypeEmoji
 from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
@@ -36,6 +37,7 @@ Path(DB_FILE).parent.mkdir(parents=True, exist_ok=True)
 db = sqlite3.connect(DB_FILE, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name TEXT, seen TEXT, PRIMARY KEY(chat,uid))")
 db.commit()
+ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY) if NOTION_KEY else None
 
 
@@ -116,7 +118,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/help - commands\n/notion <query> - search Notion\n"
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
-        "/all message - mention members observed by bot\n/status - status"
+        "/all message - mention members observed by bot\n"
+        "/ask question - ask the AI\n"
+        "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\n"
+        "/status - status"
     )
 
 
@@ -226,6 +231,55 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await source.reply_text("Announcement sent.")
 
 
+
+async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    prompt = " ".join(context.args).strip()
+    if not prompt:
+        await update.effective_message.reply_text("Usage: /ask your question")
+        return
+    try:
+        await context.bot.send_chat_action(update.effective_chat.id, "typing")
+        answer = await ask_ai(db, update.effective_chat.id, prompt)
+        await update.effective_message.reply_text(answer[:4000])
+    except Exception as exc:
+        log.exception("AI request failed")
+        await update.effective_message.reply_text("AI error: " + str(exc)[:300])
+
+
+async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not msg or not msg.text or not user or user.is_bot:
+        return
+    if GROUP_ID and is_group(chat) and group_id() != chat.id:
+        return
+
+    prompt = msg.text.strip()
+    if is_group(chat):
+        username = (context.bot.username or "").lower()
+        mentioned = bool(username and ("@" + username) in prompt.lower())
+        replied_to_bot = bool(
+            msg.reply_to_message
+            and msg.reply_to_message.from_user
+            and msg.reply_to_message.from_user.id == context.bot.id
+        )
+        if not (mentioned or replied_to_bot):
+            return
+        if username:
+            import re
+            prompt = re.sub(r"@" + re.escape(username), "", prompt, flags=re.IGNORECASE).strip()
+        if not prompt:
+            prompt = "Please help."
+    try:
+        await context.bot.send_chat_action(chat.id, "typing")
+        answer = await ask_ai(db, chat.id, prompt)
+        await msg.reply_text(answer[:4000])
+    except Exception as exc:
+        log.exception("AI message failed")
+        await msg.reply_text("AI error: " + str(exc)[:300])
+
+
 async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not is_group(chat) or not user or user.is_bot:
@@ -251,11 +305,13 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("ask", ask))
     app.add_handler(CommandHandler("notion", search_notion))
     app.add_handler(CommandHandler("publish", publish))
     app.add_handler(CommandHandler("save", save_reply))
     app.add_handler(CommandHandler("all", all_members))
     app.add_handler(CommandHandler("broadcast", broadcast))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ai_message), group=-1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
     log.info("Notion Telegram Group Bot starting")
     app.run_polling(drop_pending_updates=True)
