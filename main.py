@@ -1,5 +1,7 @@
 import asyncio
 import html
+import io
+import mimetypes
 import logging
 import os
 import sqlite3
@@ -111,7 +113,7 @@ def resolve_notion_data_source_id():
     )
 
 
-def create_notion_page(title, body):
+def create_notion_page(title, body, image_upload_id=None):
     if not notion or not (DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID):
         raise RuntimeError("Configure NOTION_API_KEY and a Notion data source or parent page.")
 
@@ -127,7 +129,35 @@ def create_notion_page(title, body):
     for i in range(0, len(body), 1800):
         blocks.append({"object": "block", "type": "paragraph",
                        "paragraph": {"rich_text": [{"type": "text", "text": {"content": body[i:i+1800]}}]}})
+    if image_upload_id:
+        blocks.append({
+            "object": "block",
+            "type": "image",
+            "image": {
+                "type": "file_upload",
+                "file_upload": {"id": image_upload_id},
+            },
+        })
     return notion.pages.create(parent=parent, properties=props, children=blocks[:100])
+
+
+def upload_notion_file(filename, content_type, file_bytes):
+    if not notion:
+        raise RuntimeError("NOTION_API_KEY is not configured.")
+
+    upload = notion.file_uploads.create(
+        mode="single_part",
+        filename=filename,
+        content_type=content_type,
+    )
+    upload_id = upload["id"]
+    result = notion.file_uploads.send(
+        upload_id,
+        file=(filename, io.BytesIO(file_bytes), content_type),
+    )
+    if result.get("status") != "uploaded":
+        raise RuntimeError("Notion file upload did not finish: " + str(result.get("status")))
+    return upload_id
 
 
 def title_of(page):
@@ -142,7 +172,7 @@ def message_text(msg):
     if msg.caption:
         result.append(msg.caption)
     if msg.photo:
-        result.append("Photo Telegram file_id: " + msg.photo[-1].file_id)
+        result.append("Photo attachment")
     if msg.document:
         result.append("File " + (msg.document.file_name or "document") + "; Telegram file_id: " + msg.document.file_id)
     if msg.video:
@@ -228,9 +258,32 @@ async def save_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = msg.from_user.full_name if msg.from_user else "Unknown"
     body = "Chat: " + str(msg.chat.title or msg.chat.id) + "\nSender: " + sender + "\nDate: " + msg.date.isoformat() + "\n\n" + message_text(msg)
     try:
-        page = await asyncio.to_thread(create_notion_page, "Telegram - " + sender + " - " + str(msg.message_id), body)
+        image_upload_id = None
+        if msg.photo:
+            telegram_file = await context.bot.get_file(msg.photo[-1].file_id)
+            file_bytes = bytes(await telegram_file.download_as_bytearray())
+            filename = f"telegram-{msg.chat.id}-{msg.message_id}.jpg"
+            image_upload_id = await asyncio.to_thread(
+                upload_notion_file, filename, "image/jpeg", file_bytes
+            )
+        elif msg.document and (msg.document.mime_type or "").lower().startswith("image/"):
+            telegram_file = await context.bot.get_file(msg.document.file_id)
+            file_bytes = bytes(await telegram_file.download_as_bytearray())
+            filename = msg.document.file_name or f"telegram-{msg.chat.id}-{msg.message_id}"
+            content_type = msg.document.mime_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            image_upload_id = await asyncio.to_thread(
+                upload_notion_file, filename, content_type, file_bytes
+            )
+
+        page = await asyncio.to_thread(
+            create_notion_page,
+            "Telegram - " + sender + " - " + str(msg.message_id),
+            body,
+            image_upload_id,
+        )
         await update.effective_message.reply_text("Saved: " + page.get("url", ""))
     except Exception as exc:
+        log.exception("Notion save error")
         await update.effective_message.reply_text("Notion error: " + str(exc)[:250])
 
 
