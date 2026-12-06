@@ -10,6 +10,7 @@ from notion_client import Client as NotionClient
 from telegram import Update, ReactionTypeEmoji
 from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from bridge import start_bridge
 
 logging.basicConfig(level=logging.INFO)
 # Prevent HTTP client request URLs (which contain the Telegram bot token) from appearing in logs.
@@ -258,6 +259,7 @@ def main():
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
     log.info("Notion Telegram Group Bot starting")
+    start_bridge()
     app.run_polling(drop_pending_updates=True)
 
 
