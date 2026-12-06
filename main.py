@@ -289,7 +289,7 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(
             f"🎲 Dice Challenge စပြီ!\nသတ်မှတ်နံပါတ်: {target}\n"
             f"အရင်ဆုံး {user.full_name} လှည့်မယ်။\n"
-            "နောက်တစ်ယောက်က သူ့အလှည့်ရောက်မှ /dice လို့ပို့ပါ။"
+            "နောက်တစ်ယောက်က သူ့အလှည့်ရောက်မှ 🎲 ပို့ပါ။"
         )
     else:
         row = db.execute(
@@ -381,7 +381,7 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat_id=chat.id,
         text=f"😎 {target} မကျဘူး။ အရှုံးမရှိသေးဘူး။\n"
              f"နောက်အလှည့်: {next_name}\n"
-             "လှည့်ရန် /dice လို့ပို့ပါ။"
+             "လှည့်ရန် 🎲 ပို့ပါ။"
     )
 
 
@@ -450,6 +450,9 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     prompt = msg.text.strip()
+    if is_group(chat) and prompt == "🎲":
+        await dice_game(update, context)
+        return
     poll_request = any(term in prompt.lower() for term in ("poll ချ", "poll လုပ်", "create poll", "make a poll", "မဲပေးခိုင်း"))
     if poll_request:
         if not await admin_only(update, context):
