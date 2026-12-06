@@ -27,3 +27,21 @@ Create an internal integration in Notion, copy its secret into Railway Variables
 
 ## Limitations
 Telegram bots do not have a general API to enumerate every group member. /all mentions members who have sent a message visible to the bot since its member database was created. /save stores Telegram file metadata and file_id in Notion; it does not upload the binary file into Notion storage.
+
+
+## ChatGPT HTTP bridge (prepared, opt-in)
+
+The `chatgpt-telegram-bridge` branch adds a small HTTP endpoint that can send plain-text messages to the configured Telegram group. It is disabled unless `BRIDGE_API_KEY` is set.
+
+Railway variables required:
+- `BRIDGE_API_KEY`: a long random secret; keep it private.
+- `GROUP_CHAT_ID`: the target Telegram group ID.
+- Existing `TELEGRAM_BOT_TOKEN`.
+
+Endpoint:
+- `GET /health`
+- `POST /v1/send-message` with JSON body `{"message":"Hello group"}` and header `Authorization: Bearer YOUR_BRIDGE_API_KEY`.
+
+The OpenAPI schema is in `openapi.yaml`. The endpoint only sends plain text to the configured group; it does not run arbitrary bot commands, read group history, or return Telegram replies.
+
+This branch is prepared separately and does not change the currently deployed `notion-telegram-bot` branch.
