@@ -1,0 +1,51 @@
+openapi: 3.1.0
+info:
+  title: Redoom Telegram Bridge
+  version: 1.0.0
+  description: Send a plain-text message to the configured Redoom Telegram group.
+servers:
+  - url: https://YOUR-RAILWAY-DOMAIN
+paths:
+  /v1/send-message:
+    post:
+      operationId: sendTelegramGroupMessage
+      summary: Send a message to the Redoom Telegram group
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+      responses:
+        "200":
+          description: Telegram accepted the message
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  chat_id: { type: string }
+                  message_id: { type: integer }
+                  date: { type: integer }
+        "401": { description: Invalid bridge key }
+        "502": { description: Telegram delivery failed }
+  /health:
+    get:
+      operationId: getBridgeHealth
+      summary: Check bridge health
+      responses:
+        "200": { description: Bridge is running }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
