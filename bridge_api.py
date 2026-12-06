@@ -27,9 +27,13 @@ def target_chat():
         return None
     try:
         with sqlite3.connect(DB_FILE) as db:
-            row = db.execute(
-                "SELECT chat FROM members ORDER BY seen DESC LIMIT 1"
-            ).fetchone()
+            try:
+                row = db.execute("SELECT value FROM bot_settings WHERE key='group_chat_id'").fetchone()
+                if row:
+                    return int(row[0])
+            except sqlite3.Error:
+                pass
+            row = db.execute("SELECT chat FROM members ORDER BY seen DESC LIMIT 1").fetchone()
         return int(row[0]) if row else None
     except sqlite3.Error:
         return None
