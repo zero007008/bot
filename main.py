@@ -305,7 +305,7 @@ def extract_song_request(text):
     cleaned = text.strip()
     # Remove common Annie/music request phrases; whatever remains is the requested title.
     cleaned = re.sub(r"(?i)annie\s*music|annie|အန်နီ", " ", cleaned)
-    cleaned = re.sub(r"သီချင်း|သချင်း|သီခ်င္း|တစ်ပုဒ်လောက်|တစ်ပုဒ်|တပုဒ်လောက်|တပုဒ်|လောက်|ကနေ|ပေးပါ|ပို့ပေးပါ|ဖွင့်ပေးပါ|လိုချင်တယ်|လိုချင်လို့|တောင်းချင်တယ်", " ", cleaned)
+    cleaned = re.sub(r"သီချင်း|သချင်း|သီခ်င္း|တစ်ပုဒ်လောက်|တစ်ပုဒ်|တပုဒ်လောက်|တပုဒ်|လောက်|ကနေ|ပေးပါ|ပို့ပေးပါ|ဖွင့်ပေးပါ|လိုချင်တယ်|လိုချင်လို့|တောင်းချင်တယ်|ပို့|ပေး|လေး|တစ်ပုဒ်လောက်|တစ်ပုဒ်", " ", cleaned)
     cleaned = re.sub(r"[,။!?၊:：]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" -")
     return cleaned
