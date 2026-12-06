@@ -130,7 +130,8 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Bot: online\nNotion token: " + ("set" if notion else "missing") +
         "\nNotion destination: " + ("set" if DATABASE_ID or PARENT_PAGE_ID else "missing") +
         "\nGroup ID: " + (GROUP_ID or "auto/current group") +
-        "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(AUTO_SAVE)
+        "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(AUTO_SAVE) +
+        "\nAI: " + ("ready" if AI_API_KEY else "API key missing") + "\nAI model: " + AI_MODEL
     )
 
 
