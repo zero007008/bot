@@ -73,10 +73,14 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
         response.raise_for_status()
         data = response.json()
 
-    answer = data["choices"][0]["message"]["content"]
+    answer = data["choices"][0]["message"].get("content")
+    if answer is None:
+        raise RuntimeError("The AI provider returned null content.")
     if isinstance(answer, list):
         answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
-    answer = str(answer).strip()
+    if not isinstance(answer, str):
+        raise RuntimeError("The AI provider returned content in an unsupported format.")
+    answer = answer.strip()
     if not answer:
         raise RuntimeError("The AI returned an empty response.")
 
