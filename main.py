@@ -12,6 +12,9 @@ from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 logging.basicConfig(level=logging.INFO)
+# Prevent HTTP client request URLs (which contain the Telegram bot token) from appearing in logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 log = logging.getLogger("notion-group-bot")
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
