@@ -37,6 +37,7 @@ if not TOKEN:
 Path(DB_FILE).parent.mkdir(parents=True, exist_ok=True)
 db = sqlite3.connect(DB_FILE, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name TEXT, seen TEXT, PRIMARY KEY(chat,uid))")
+db.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 db.commit()
 ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY) if NOTION_KEY else None
@@ -44,8 +45,11 @@ notion = NotionClient(auth=NOTION_KEY) if NOTION_KEY else None
 
 def group_id():
     try:
-        return int(GROUP_ID) if GROUP_ID else None
-    except ValueError:
+        if GROUP_ID:
+            return int(GROUP_ID)
+        row = db.execute("SELECT value FROM bot_settings WHERE key='group_chat_id'").fetchone()
+        return int(row[0]) if row else None
+    except (ValueError, sqlite3.Error):
         return None
 
 
@@ -187,6 +191,24 @@ async def save_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as exc:
         await update.effective_message.reply_text("Notion error: " + str(exc)[:250])
 
+
+
+async def setgroup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not is_group(chat):
+        await update.effective_message.reply_text("ဒီ command ကို target Telegram Group ထဲမှာပဲ run ပါ။")
+        return
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Group Admin only.")
+        return
+    db.execute(
+        "INSERT INTO bot_settings(key,value) VALUES('group_chat_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(chat.id),)
+    )
+    db.commit()
+    await update.effective_message.reply_text(
+        "ဒီ Group ကို Redoom Bridge ရဲ့ destination အဖြစ် သိမ်းပြီးပါပြီ။ နောက်တစ်ခါ /broadcast ကို private chat ကနေ သုံးနိုင်ပါပြီ။"
+    )
 
 async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -370,6 +392,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("setgroup", setgroup))
     app.add_handler(CommandHandler("ask", ask))
     app.add_handler(CommandHandler("poll", create_poll))
     app.add_handler(CommandHandler("notion", search_notion))
