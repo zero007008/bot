@@ -263,23 +263,92 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
     msg = update.effective_message
-    await msg.reply_text("🎲 အံစာဂိမ်း စပြီ! မင်းနဲ့ Redoom Bot ယှဉ်လှိမ့်မယ်။")
+    chat_id = update.effective_chat.id
+
+    if len(context.args) != 1 or not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= 6:
+        await msg.reply_text(
+            "🎲 အသုံးပြုပုံ: /dice နံပါတ်\n"
+            "ဥပမာ: /dice 4\n\n"
+            "1 ကနေ 6 အထိ မင်းရွေးပေးပါ။ အဲဒီနံပါတ်ကျတဲ့သူက မေးခွန်းဖြေရမယ်။"
+        )
+        return
+
+    target = int(context.args[0])
+    await msg.reply_text(
+        f"🎲 Dice Truth Challenge စပြီ!\n"
+        f"သတ်မှတ်နံပါတ်: {target}\n"
+        "မင်းနဲ့ Redoom Bot အံစာလှိမ့်နေပြီ..."
+    )
+
     player_roll = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
     bot_roll = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
     player_value = player_roll.dice.value
     bot_value = bot_roll.dice.value
-    if player_value > bot_value:
-        result = "🎉 မင်းနိုင်တယ်!"
-    elif player_value < bot_value:
-        result = "🤖 Redoom Bot နိုင်တယ်။ နောက်တစ်ကြိမ် ထပ်စမ်း!"
+
+    player_lost = player_value == target
+    bot_lost = bot_value == target
+
+    if player_lost and bot_lost:
+        result = (
+            f"😵 နှစ်ယောက်လုံး {target} ကျသွားတယ်!\n"
+            "ဒီတစ်ကြိမ်မှာ မင်းက အရင်ဖြေရမယ်။"
+        )
+        ask_player = True
+    elif player_lost:
+        result = f"💥 မင်း {target} ကျသွားလို့ ရှုံးတယ်။ မေးခွန်းဖြေရတော့မယ်!"
+        ask_player = True
+    elif bot_lost:
+        result = f"🤖 Redoom Bot က {target} ကျသွားလို့ ရှုံးတယ်။ ဒီတစ်ကြိမ် မင်းနိုင်တယ်!"
+        ask_player = False
     else:
-        result = "🤝 သရေကျတယ်!"
+        result = f"😎 {target} မကျဘူး။ ဒီတစ်ကြိမ် အရှုံးမရှိဘူး။ ထပ်လှိမ့်လို့ရတယ်။"
+        ask_player = False
+
     await context.bot.send_message(
         chat_id=chat_id,
-        text=f"မင်းရလဒ်: {player_value} 🎲\\nBot ရလဒ်: {bot_value} 🎲\\n\\n{result}\\nထပ်ဆော့ရန် /dice"
+        text=(
+            f"မင်းရလဒ်: {player_value} 🎲\n"
+            f"Bot ရလဒ်: {bot_value} 🎲\n\n"
+            f"{result}"
+        )
     )
+
+    if ask_player:
+        try:
+            question = await ask_ai(
+                db, chat_id,
+                "မြန်မာဘာသာဖြင့် အဖြေရခက်သော ဉာဏ်စမ်း/အတွေးအခေါ် မေးခွန်းတစ်ခုတည်း ထုတ်ပေးပါ။ "
+                "အထွေထွေဗဟုသုတ၊ logic သို့မဟုတ် သင်္ချာထဲမှ တစ်ခုကို ကျပန်းရွေးပါ။ "
+                "အဖြေကို မထည့်ပါနှင့်။ မေးခွန်းတိုတို၊ တိတိကျကျ ဖြစ်ပါစေ။"
+            )
+            question = (question or "").strip()
+        except Exception:
+            log.exception("Dice challenge question generation failed")
+            question = ""
+
+        if not question:
+            question = (
+                "မေးခွန်း: အခန်းတစ်ခန်းထဲမှာ မီးခွက် ၃ လုံးရှိပြီး အပြင်မှာ switch ၃ ခုရှိတယ်။ "
+                "အခန်းထဲကို တစ်ကြိမ်သာ ဝင်ခွင့်ရှိရင် switch တစ်ခုစီက ဘယ်မီးခွက်ကို ထိန်းချုပ်သလဲ "
+                "ဘယ်လိုသိနိုင်မလဲ။"
+            )
+
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="🧠 မင်းအတွက် ခက်ခဲတဲ့မေးခွန်းတစ်ခု!\n\n" + question[:3500] +
+                 "\n\nအဖြေကို ဒီ chat ထဲမှာ ပြန်ရေးပါ။"
+        )
+    elif not player_lost and not bot_lost:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="ထပ်ကစားရန်: /dice " + str(target)
+        )
+    else:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="နံပါတ်ပြောင်းပြီး ထပ်ကစားရန် /dice 1 မှ /dice 6 အထိ သုံးပါ။"
+        )
 
 
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
