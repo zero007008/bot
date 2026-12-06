@@ -8,6 +8,7 @@ from pathlib import Path
 
 from notion_client import Client as NotionClient
 from ai_service import ask_ai, ensure_ai_tables, MODEL as AI_MODEL, API_KEY as AI_API_KEY
+from bridge_api import start_bridge_server
 from telegram import Update, ReactionTypeEmoji
 from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
@@ -378,6 +379,7 @@ def main():
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ai_message), group=-1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
+    start_bridge_server()
     log.info("Notion Telegram Group Bot starting")
     app.run_polling(drop_pending_updates=True)
 
