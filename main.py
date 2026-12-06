@@ -1,12 +1,262 @@
-import os
 import asyncio
-from telegram.ext import Application, CommandHandler
-TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-async def start(update, context):
-    await update.message.reply_text("Notion Telegram Bot is online")
-async def main():
+import html
+import logging
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from notion_client import Client as NotionClient
+from telegram import Update, ReactionTypeEmoji
+from telegram.constants import ChatType
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("notion-group-bot")
+
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+NOTION_KEY = os.getenv("NOTION_API_KEY", "").strip()
+DATABASE_ID = os.getenv("NOTION_DATABASE_ID", "").strip()
+PARENT_PAGE_ID = os.getenv("NOTION_PARENT_PAGE_ID", "").strip()
+TITLE_PROPERTY = os.getenv("NOTION_TITLE_PROPERTY", "Name").strip()
+GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
+ADMINS = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip().lstrip("-").isdigit()}
+AUTO_REACT = os.getenv("AUTO_REACT", "true").lower() == "true"
+AUTO_SAVE = os.getenv("SYNC_GROUP_MESSAGES", "false").lower() == "true"
+EMOJI = os.getenv("REACTION_EMOJI", "👍")
+DB_FILE = os.getenv("DB_PATH", "/data/members.sqlite3")
+
+if not TOKEN:
+    raise RuntimeError("TELEGRAM_BOT_TOKEN is required")
+
+Path(DB_FILE).parent.mkdir(parents=True, exist_ok=True)
+db = sqlite3.connect(DB_FILE, check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name TEXT, seen TEXT, PRIMARY KEY(chat,uid))")
+db.commit()
+notion = NotionClient(auth=NOTION_KEY) if NOTION_KEY else None
+
+
+def group_id():
+    try:
+        return int(GROUP_ID) if GROUP_ID else None
+    except ValueError:
+        return None
+
+
+def is_group(chat):
+    return bool(chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP))
+
+
+def save_member(chat, user):
+    if not user or user.is_bot:
+        return
+    name = user.full_name or user.username or str(user.id)
+    db.execute("INSERT INTO members VALUES(?,?,?,?) ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name, seen=excluded.seen",
+               (chat.id, user.id, name, datetime.now(timezone.utc).isoformat()))
+    db.commit()
+
+
+async def admin_only(update, context):
+    user, chat = update.effective_user, update.effective_chat
+    if not user:
+        return False
+    if user.id in ADMINS:
+        return True
+    if is_group(chat):
+        try:
+            member = await context.bot.get_chat_member(chat.id, user.id)
+            return member.status in ("administrator", "creator")
+        except Exception:
+            return False
+    return False
+
+
+def create_notion_page(title, body):
+    if not notion or not (DATABASE_ID or PARENT_PAGE_ID):
+        raise RuntimeError("Configure NOTION_API_KEY and a Notion database or parent page.")
+    if DATABASE_ID:
+        parent = {"database_id": DATABASE_ID}
+        props = {TITLE_PROPERTY: {"title": [{"text": {"content": title[:2000]}}]}}
+    else:
+        parent = {"page_id": PARENT_PAGE_ID}
+        props = {"title": {"title": [{"text": {"content": title[:2000]}}]}}
+    blocks = []
+    for i in range(0, len(body), 1800):
+        blocks.append({"object": "block", "type": "paragraph",
+                       "paragraph": {"rich_text": [{"type": "text", "text": {"content": body[i:i+1800]}}]}})
+    return notion.pages.create(parent=parent, properties=props, children=blocks[:100])
+
+
+def title_of(page):
+    for prop in page.get("properties", {}).values():
+        if prop.get("type") == "title":
+            return "".join(x.get("plain_text", "") for x in prop.get("title", [])) or "Untitled"
+    return "Untitled"
+
+
+def message_text(msg):
+    result = [msg.text] if msg.text else []
+    if msg.caption:
+        result.append(msg.caption)
+    if msg.photo:
+        result.append("Photo Telegram file_id: " + msg.photo[-1].file_id)
+    if msg.document:
+        result.append("File " + (msg.document.file_name or "document") + "; Telegram file_id: " + msg.document.file_id)
+    if msg.video:
+        result.append("Video Telegram file_id: " + msg.video.file_id)
+    return "\n".join(result) or "Telegram attachment"
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "Notion Group Bot is online.\n"
+        "/help - commands\n/notion <query> - search Notion\n"
+        "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
+        "/broadcast text - send to group (reply to media to forward it)\n"
+        "/all message - mention members observed by bot\n/status - status"
+    )
+
+
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "Bot: online\nNotion token: " + ("set" if notion else "missing") +
+        "\nNotion destination: " + ("set" if DATABASE_ID or PARENT_PAGE_ID else "missing") +
+        "\nGroup ID: " + (GROUP_ID or "auto/current group") +
+        "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(AUTO_SAVE)
+    )
+
+
+async def search_notion(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = " ".join(context.args).strip()
+    if not query or not notion:
+        await update.effective_message.reply_text("Usage: /notion words. Set NOTION_API_KEY first.")
+        return
+    try:
+        result = await asyncio.to_thread(notion.search, query=query, page_size=6)
+        pages = result.get("results", [])
+        if not pages:
+            await update.effective_message.reply_text("No Notion pages found.")
+            return
+        lines = [title_of(p) + "\n" + p.get("url", "") for p in pages]
+        await update.effective_message.reply_text("\n\n".join(lines)[:4000], disable_web_page_preview=True)
+    except Exception as exc:
+        log.exception("Notion search error")
+        await update.effective_message.reply_text("Notion error: " + str(exc)[:250])
+
+
+async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Admin only.")
+        return
+    raw = " ".join(context.args)
+    if "|" not in raw:
+        await update.effective_message.reply_text("Usage: /publish Title | page content")
+        return
+    title, body = [x.strip() for x in raw.split("|", 1)]
+    try:
+        page = await asyncio.to_thread(create_notion_page, title, body)
+        await update.effective_message.reply_text("Saved to Notion: " + page.get("url", ""))
+    except Exception as exc:
+        log.exception("Notion page creation error")
+        await update.effective_message.reply_text("Notion error: " + str(exc)[:250])
+
+
+async def save_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Admin only.")
+        return
+    msg = update.effective_message.reply_to_message
+    if not msg:
+        await update.effective_message.reply_text("Reply to a message or file, then use /save.")
+        return
+    sender = msg.from_user.full_name if msg.from_user else "Unknown"
+    body = "Chat: " + str(msg.chat.title or msg.chat.id) + "\nSender: " + sender + "\nDate: " + msg.date.isoformat() + "\n\n" + message_text(msg)
+    try:
+        page = await asyncio.to_thread(create_notion_page, "Telegram - " + sender + " - " + str(msg.message_id), body)
+        await update.effective_message.reply_text("Saved: " + page.get("url", ""))
+    except Exception as exc:
+        await update.effective_message.reply_text("Notion error: " + str(exc)[:250])
+
+
+async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Admin only.")
+        return
+    chat = update.effective_chat
+    target = group_id() or (chat.id if is_group(chat) else None)
+    if not target:
+        await update.effective_message.reply_text("Set GROUP_CHAT_ID or run this command in the group.")
+        return
+    rows = db.execute("SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 150", (target,)).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("No members observed yet. Members are recorded after they send a message visible to the bot.")
+        return
+    text = html.escape(" ".join(context.args) or "Attention everyone!") + "\n\n"
+    for uid, name in rows:
+        mention = '<a href="tg://user?id=' + str(uid) + '">' + html.escape(name) + '</a> '
+        if len(text) + len(mention) > 3800:
+            await context.bot.send_message(target, text, parse_mode="HTML")
+            text = ""
+        text += mention
+    if text:
+        await context.bot.send_message(target, text, parse_mode="HTML")
+
+
+async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Admin only.")
+        return
+    source = update.effective_message
+    target = group_id() or (source.chat_id if is_group(source.chat) else None)
+    if not target:
+        await source.reply_text("Set GROUP_CHAT_ID or use this command in the group.")
+        return
+    if source.reply_to_message:
+        await context.bot.copy_message(target, source.chat_id, source.reply_to_message.message_id)
+        await source.reply_text("Message/media sent.")
+    else:
+        text = " ".join(context.args).strip()
+        if not text:
+            await source.reply_text("Usage: /broadcast message (or reply to a media message).")
+            return
+        await context.bot.send_message(target, text)
+        await source.reply_text("Announcement sent.")
+
+
+async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not is_group(chat) or not user or user.is_bot:
+        return
+    if GROUP_ID and group_id() != chat.id:
+        return
+    save_member(chat, user)
+    if AUTO_REACT:
+        try:
+            await context.bot.set_message_reaction(chat.id, msg.message_id, [ReactionTypeEmoji(EMOJI)])
+        except Exception as exc:
+            log.debug("Reaction unavailable: %s", exc)
+    if AUTO_SAVE and notion and (DATABASE_ID or PARENT_PAGE_ID) and not (msg.text or "").startswith("/"):
+        body = "Group: " + str(chat.title or chat.id) + "\nSender: " + user.full_name + "\nDate: " + msg.date.isoformat() + "\n\n" + message_text(msg)
+        try:
+            await asyncio.to_thread(create_notion_page, "Group message - " + user.full_name + " - " + str(msg.message_id), body)
+        except Exception:
+            log.exception("Automatic Notion sync failed")
+
+
+def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    await app.run_polling()
+    app.add_handler(CommandHandler("help", start))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("notion", search_notion))
+    app.add_handler(CommandHandler("publish", publish))
+    app.add_handler(CommandHandler("save", save_reply))
+    app.add_handler(CommandHandler("all", all_members))
+    app.add_handler(CommandHandler("broadcast", broadcast))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
+    log.info("Notion Telegram Group Bot starting")
+    app.run_polling(drop_pending_updates=True)
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
