@@ -247,6 +247,47 @@ async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("AI error: " + str(exc)[:300])
 
 
+def parse_poll_spec(raw):
+    question = ""
+    options = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if line.lower().startswith(("question:", "မေးခွန်း:")):
+            question = line.split(":", 1)[1].strip()
+        elif line.lower().startswith(("option:", "ရွေးချယ်စရာ:")):
+            value = line.split(":", 1)[1].strip().lstrip("-• ").strip()
+            if value:
+                options.append(value)
+        elif line.startswith(("-", "•")):
+            value = line.lstrip("-• ").strip()
+            if value:
+                options.append(value)
+    return question, options
+
+
+async def create_poll(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Poll ဖန်တီးခွင့်ကို Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    raw = " ".join(context.args).strip()
+    parts = [part.strip() for part in raw.split("|") if part.strip()]
+    if len(parts) < 3:
+        await update.effective_message.reply_text(
+            "အသုံးပြုပုံ:\n/poll မေးခွန်း | ရွေးချယ်စရာ ၁ | ရွေးချယ်စရာ ၂"
+        )
+        return
+    question, options = parts[0], parts[1:]
+    if len(options) > 10 or len(question) > 300 or any(len(x) > 100 for x in options):
+        await update.effective_message.reply_text("မေးခွန်း 300 စာလုံးအောက်၊ ရွေးချယ်စရာ ၂ ခုမှ ၁၀ ခုအထိ (တစ်ခု 100 စာလုံးအောက်) ထည့်ပါ။")
+        return
+    await context.bot.send_poll(
+        chat_id=update.effective_chat.id,
+        question=question,
+        options=options,
+        is_anonymous=True,
+    )
+
+
 async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     chat = update.effective_chat
@@ -257,6 +298,28 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     prompt = msg.text.strip()
+    poll_request = any(term in prompt.lower() for term in ("poll ချ", "poll လုပ်", "create poll", "make a poll", "မဲပေးခိုင်း"))
+    if poll_request:
+        if not await admin_only(update, context):
+            await msg.reply_text("Poll ဖန်တီးခွင့်ကို Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။")
+            return
+        try:
+            await context.bot.send_chat_action(chat.id, "typing")
+            spec = await ask_ai(
+                db, chat.id,
+                "Create a Telegram multiple-choice poll from this request. Return ONLY this exact format, "
+                "one line QUESTION: followed by the question, then 2 to 10 lines OPTION: followed by each option. "
+                "Use Burmese if the request is Burmese. No markdown or explanations. Request: " + prompt
+            )
+            question, options = parse_poll_spec(spec)
+            if not question or len(options) < 2 or len(options) > 10:
+                await msg.reply_text("Poll အချက်အလက်ကို မဖန်တီးနိုင်သေးပါ။ /poll မေးခွန်း | ရွေးချယ်စရာ ၁ | ရွေးချယ်စရာ ၂ ကို သုံးပါ။")
+                return
+            await context.bot.send_poll(chat_id=chat.id, question=question[:300], options=[x[:100] for x in options], is_anonymous=True)
+        except Exception as exc:
+            log.exception("Poll creation failed")
+            await msg.reply_text("Poll error: " + str(exc)[:250])
+        return
     if is_group(chat):
         username = (context.bot.username or "").lower()
         mentioned = bool(username and ("@" + username) in prompt.lower())
@@ -307,6 +370,7 @@ def main():
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("ask", ask))
+    app.add_handler(CommandHandler("poll", create_poll))
     app.add_handler(CommandHandler("notion", search_notion))
     app.add_handler(CommandHandler("publish", publish))
     app.add_handler(CommandHandler("save", save_reply))
