@@ -1,2 +1,3 @@
 python-telegram-bot==22.5
 notion-client==2.5.0
+httpx>=0.27,<1
