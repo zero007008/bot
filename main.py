@@ -142,8 +142,14 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def search_notion(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = " ".join(context.args).strip()
-    if not query or not notion:
-        await update.effective_message.reply_text("Usage: /notion words. Set NOTION_API_KEY first.")
+    if not query:
+        await update.effective_message.reply_text("အသုံးပြုပုံ: /notion ရှာလိုသောစာသား\nဥပမာ: /notion Bot database")
+        return
+    if not notion:
+        await update.effective_message.reply_text(
+            "NOTION_API_KEY မရရှိသေးပါ။ Railway > Redoom Bot > Variables ထဲမှာ "
+            "NOTION_API_KEY ကို Notion integration secret နဲ့ ထည့်ပြီး Redeploy လုပ်ပါ။"
+        )
         return
     try:
         result = await asyncio.to_thread(notion.search, query=query, page_size=6)
