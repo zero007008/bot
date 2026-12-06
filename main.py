@@ -7,6 +7,7 @@ import os
 import random
 import re
 import sqlite3
+import httpx
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -31,7 +32,7 @@ DATA_SOURCE_ID = os.getenv("NOTION_DATA_SOURCE_ID", "").strip()
 PARENT_PAGE_ID = os.getenv("NOTION_PARENT_PAGE_ID", "").strip()
 TITLE_PROPERTY = os.getenv("NOTION_TITLE_PROPERTY", "Name").strip()
 GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
-ANNE_API = os.getenv("ANNE_API", "").strip()
+ANNE_API = os.getenv("ANNE_API", os.getenv("anne_api", "")).strip()
 MUSIC_SONGS = [x.strip() for x in os.getenv("MUSIC_SONGS", "").split(";") if x.strip()] or [
     "Kesariya - Arijit Singh", "Perfect - Ed Sheeran", "Until I Found You - Stephen Sanchez",
     "Night Changes - One Direction", "A Thousand Years - Christina Perri",
@@ -236,7 +237,9 @@ async def send_scheduled_song(app, run_at):
     if db.execute("SELECT 1 FROM music_sent WHERE run_date=? AND slot=?", (run_date, slot)).fetchone():
         return
 
-    song = random.choice(MUSIC_SONGS)
+    sent_today = {row[0] for row in db.execute("SELECT song FROM music_sent WHERE run_date=?", (run_date,)).fetchall()}
+    available_songs = [item for item in MUSIC_SONGS if item not in sent_today] or MUSIC_SONGS
+    song = random.choice(available_songs)
     try:
         await send_music_track(app.bot, target, song, slot)
         db.execute(
