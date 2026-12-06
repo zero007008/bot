@@ -22,6 +22,7 @@ log = logging.getLogger("notion-group-bot")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 NOTION_KEY = os.getenv("NOTION_API_KEY", "").strip()
 DATABASE_ID = os.getenv("NOTION_DATABASE_ID", "").strip()
+DATA_SOURCE_ID = os.getenv("NOTION_DATA_SOURCE_ID", "").strip()
 PARENT_PAGE_ID = os.getenv("NOTION_PARENT_PAGE_ID", "").strip()
 TITLE_PROPERTY = os.getenv("NOTION_TITLE_PROPERTY", "Name").strip()
 GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
@@ -41,7 +42,7 @@ db.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value
 db.execute("CREATE TABLE IF NOT EXISTS dice_games (chat_id INTEGER PRIMARY KEY, target INTEGER NOT NULL, player1_id INTEGER NOT NULL, player1_name TEXT NOT NULL, player2_id INTEGER, player2_name TEXT, turn_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
 db.commit()
 ensure_ai_tables(db)
-notion = NotionClient(auth=NOTION_KEY) if NOTION_KEY else None
+notion = NotionClient(auth=NOTION_KEY, notion_version="2025-09-03") if NOTION_KEY else None
 
 
 def group_id():
@@ -82,15 +83,46 @@ async def admin_only(update, context):
     return False
 
 
+def resolve_notion_data_source_id():
+    if DATA_SOURCE_ID:
+        return DATA_SOURCE_ID
+    if not DATABASE_ID:
+        raise RuntimeError("Set NOTION_DATABASE_ID or NOTION_DATA_SOURCE_ID in Railway Variables.")
+
+    database = notion.databases.retrieve(database_id=DATABASE_ID)
+    sources = database.get("data_sources", [])
+    if not sources:
+        raise RuntimeError("The configured Notion database has no data sources.")
+
+    if len(sources) == 1:
+        return sources[0]["id"]
+
+    # The Documents source is the intended destination in this workspace.
+    matches = [
+        source for source in sources
+        if (source.get("name") or "").strip().casefold() == "documents"
+    ]
+    if len(matches) == 1:
+        return matches[0]["id"]
+
+    raise RuntimeError(
+        "This Notion database has multiple data sources. "
+        "Set NOTION_DATA_SOURCE_ID to the intended collection ID in Railway Variables."
+    )
+
+
 def create_notion_page(title, body):
-    if not notion or not (DATABASE_ID or PARENT_PAGE_ID):
-        raise RuntimeError("Configure NOTION_API_KEY and a Notion database or parent page.")
-    if DATABASE_ID:
-        parent = {"database_id": DATABASE_ID}
+    if not notion or not (DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID):
+        raise RuntimeError("Configure NOTION_API_KEY and a Notion data source or parent page.")
+
+    if DATABASE_ID or DATA_SOURCE_ID:
+        data_source_id = resolve_notion_data_source_id()
+        parent = {"type": "data_source_id", "data_source_id": data_source_id}
         props = {TITLE_PROPERTY: {"title": [{"text": {"content": title[:2000]}}]}}
     else:
-        parent = {"page_id": PARENT_PAGE_ID}
+        parent = {"type": "page_id", "page_id": PARENT_PAGE_ID}
         props = {"title": {"title": [{"text": {"content": title[:2000]}}]}}
+
     blocks = []
     for i in range(0, len(body), 1800):
         blocks.append({"object": "block", "type": "paragraph",
@@ -134,7 +166,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "Bot: online\nNotion token: " + ("set" if notion else "missing") +
-        "\nNotion destination: " + ("set" if DATABASE_ID or PARENT_PAGE_ID else "missing") +
+        "\nNotion destination: " + ("set" if DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID else "missing") +
         "\nGroup ID: " + (GROUP_ID or "auto/current group") +
         "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(AUTO_SAVE) +
         "\nAI: " + ("ready" if AI_API_KEY else "API key missing") + "\nAI model: " + AI_MODEL
@@ -153,7 +185,10 @@ async def search_notion(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
     try:
-        result = await asyncio.to_thread(notion.search, query=query, page_size=6)
+        result = await asyncio.to_thread(
+            notion.search, query=query, page_size=6,
+            filter={"property": "object", "value": "page"}
+        )
         pages = result.get("results", [])
         if not pages:
             await update.effective_message.reply_text("No Notion pages found.")
@@ -513,7 +548,7 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.set_message_reaction(chat.id, msg.message_id, [ReactionTypeEmoji(EMOJI)])
         except Exception as exc:
             log.debug("Reaction unavailable: %s", exc)
-    if AUTO_SAVE and notion and (DATABASE_ID or PARENT_PAGE_ID) and not (msg.text or "").startswith("/"):
+    if AUTO_SAVE and notion and (DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID) and not (msg.text or "").startswith("/"):
         body = "Group: " + str(chat.title or chat.id) + "\nSender: " + user.full_name + "\nDate: " + msg.date.isoformat() + "\n\n" + message_text(msg)
         try:
             await asyncio.to_thread(create_notion_page, "Group message - " + user.full_name + " - " + str(msg.message_id), body)
