@@ -354,6 +354,8 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "တစ်ခုတည်း ထုတ်ပေးပါ။ အဖြေမထည့်ပါနှင့်။ တိုတိုနှင့် တိတိကျကျရေးပါ။"
             )
             question = (question or "").strip()
+            if question.lower() in {"none", "null", "undefined"}:
+                question = ""
         except Exception:
             log.exception("Dice challenge question generation failed")
             question = ""
