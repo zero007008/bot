@@ -365,6 +365,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/help - commands\n/notion <query> - search Notion\n"
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
+        "/members - show saved group member list\\n"
+        "/syncmembers - refresh member list and sync to Notion\\n"
         "/all message - mention all group members\n"
         "/mtlogin +phone - connect Telegram account in private chat\n"
         "/mtstatus - check Telegram account connection\n"
@@ -613,13 +615,26 @@ async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
         return
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("👥 Member List", callback_data="members:list"),
-         InlineKeyboardButton("💗 Mention All", callback_data="members:all")],
-    ])
+
+    chat = update.effective_chat
+    target = group_id() or (chat.id if is_group(chat) else None)
+    if not target:
+        await update.effective_message.reply_text("Group ID မသတ်မှတ်ရသေးပါ။ Group ထဲမှာ /setgroup လုပ်ပါ။")
+        return
+
+    rows = db.execute(
+        "SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 60",
+        (target,),
+    ).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("Member list မရှိသေးပါ။ /syncmembers ကို အရင်လုပ်ပါ။")
+        return
+
+    lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
     await update.effective_message.reply_text(
-        "🌸 Mention Bot · Members\nအောက်က button ကိုရွေးပါ။",
-        reply_markup=keyboard,
+        "🌸 Member List (ပထမ 60 ယောက်)\n" + "\n".join(lines)
+        + "\n\nအားလုံးကို mention လုပ်ရန်: /all",
+        parse_mode="HTML",
     )
 
 
