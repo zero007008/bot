@@ -208,6 +208,32 @@ def mention_members():
         return jsonify({"ok": False, "error": "Telegram could not send the mentions."}), 502
 
 
+@app.post("/bridge/mtproto-session")
+def import_mtproto_session():
+    """Accept an owner-authenticated Telethon StringSession for persistent MTProto login."""
+    if not authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+
+    session_value = (request.form.get("session") or "").strip()
+    if not session_value or len(session_value) > 4096 or any(ch.isspace() for ch in session_value):
+        return jsonify({"ok": False, "error": "Invalid Telethon session payload."}), 400
+
+    session_path = Path(os.getenv("TG_SESSION_PATH", "/persistent/telegram_user") + ".sessionstring")
+    temp_path = session_path.with_suffix(session_path.suffix + ".tmp")
+    try:
+        session_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path.write_text(session_value, encoding="utf-8")
+        os.replace(temp_path, session_path)
+        return jsonify({"ok": True, "message": "Session imported. Restart the bot service to activate it."})
+    except OSError:
+        app.logger.exception("MTProto session import failed")
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return jsonify({"ok": False, "error": "Could not save the session to persistent storage."}), 500
+
+
 def start_bridge_server():
     if not BRIDGE_KEY:
         app.logger.warning("BRIDGE_API_KEY missing; bridge API is disabled")
