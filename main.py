@@ -15,9 +15,9 @@ from pathlib import Path
 from notion_client import Client as NotionClient
 from ai_service import ask_ai, ensure_ai_tables, MODEL as AI_MODEL, API_KEY as AI_API_KEY
 from bridge_api import start_bridge_server
-from telegram import Update, ReactionTypeEmoji, InputFile
+from telegram import Update, ReactionTypeEmoji, InputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ChatType
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError, FloodWaitError
 
@@ -609,6 +609,47 @@ async def mtproto_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။"))
 
 
+async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Admin only.")
+        return
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("👥 Member List", callback_data="members:list"),
+         InlineKeyboardButton("💗 Mention All", callback_data="members:all")],
+    ])
+    await update.effective_message.reply_text(
+        "🌸 Mention Bot · Members\nအောက်က button ကိုရွေးပါ။",
+        reply_markup=keyboard,
+    )
+
+
+async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if not await admin_only(update, context):
+        await query.message.reply_text("Admin only.")
+        return
+    if query.data == "members:list":
+        target = group_id() or (update.effective_chat.id if is_group(update.effective_chat) else None)
+        if not target:
+            await query.message.reply_text("အရင် Group ထဲမှာ /setgroup လုပ်ပါ။")
+            return
+        rows = db.execute(
+            "SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 60",
+            (target,),
+        ).fetchall()
+        if not rows:
+            await query.message.reply_text("Member list မရှိသေးပါ။ Group ထဲမှာ /all လုပ်ပါ။")
+            return
+        lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
+        await query.message.reply_text(
+            "🌸 Saved Members\n" + "\\n".join(lines),
+            parse_mode="HTML",
+        )
+    elif query.data == "members:all":
+        await all_members(update, context)
+
+
 async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
@@ -1028,6 +1069,8 @@ def main():
     app.add_handler(CommandHandler("publish", publish))
     app.add_handler(CommandHandler("save", save_reply))
     app.add_handler(CommandHandler("all", all_members))
+    app.add_handler(CommandHandler("members", members_menu))
+    app.add_handler(CallbackQueryHandler(members_button, pattern=r"^members:(list|all)$"))
     app.add_handler(CommandHandler("mtlogin", mtproto_login))
     app.add_handler(CommandHandler("mtcode", mtproto_code))
     app.add_handler(CommandHandler("mt2fa", mtproto_2fa))
