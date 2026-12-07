@@ -1,4 +1,5 @@
 import hmac
+import html
 import os
 import sqlite3
 import threading
@@ -14,7 +15,7 @@ app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 BRIDGE_KEY = os.getenv("BRIDGE_API_KEY", "").strip()
 GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
-DB_FILE = os.getenv("DB_PATH", "/data/members.sqlite3")
+DB_FILE = os.getenv("DB_PATH", "/persistent/members.sqlite3")
 
 
 def target_chat():
@@ -111,6 +112,100 @@ def send_to_group():
     except Exception:
         app.logger.exception("Bridge send failed")
         return jsonify({"ok": False, "error": "Telegram send failed. Check bot permissions and media format."}), 502
+
+
+@app.get("/members")
+def members_dashboard():
+    return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mention Bot · Members</title><style>
+:root{color-scheme:light;--pink:#ec4899;--deep:#be185d;--soft:#fce7f3;--ink:#31243a;--muted:#8b7b91}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#fff7fb,#f5f0ff);font:15px system-ui,-apple-system,sans-serif;color:var(--ink);min-height:100vh}
+main{max-width:900px;margin:auto;padding:28px 18px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:25px;margin:0}.sub{color:var(--muted);margin:6px 0 22px}.pill{background:#fff;border:1px solid #f5c5df;border-radius:99px;padding:8px 12px;color:var(--deep)}
+.panel,.stat{background:#fff;border:1px solid #f5d7e8;border-radius:20px;padding:18px;box-shadow:0 12px 35px #a855f71a}
+.auth{display:flex;gap:9px;flex-wrap:wrap}.auth input{flex:1;min-width:190px;padding:13px;border:1px solid #ead5e6;border-radius:12px;font:inherit}
+button{border:0;border-radius:13px;padding:12px 16px;font:600 14px system-ui;cursor:pointer;background:var(--pink);color:white;box-shadow:0 7px 16px #ec489933}
+button.secondary{background:var(--soft);color:var(--deep);box-shadow:none}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.num{font-size:29px;font-weight:750;color:var(--deep)}
+.list{margin-top:14px}.member{display:flex;justify-content:space-between;gap:12px;padding:12px 2px;border-bottom:1px solid #f5e8f0}.member:last-child{border:0}.name{font-weight:650}.meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#notice{color:var(--deep);min-height:22px;font-size:13px}@media(max-width:500px){main{padding:20px 13px}.stats{grid-template-columns:1fr 1fr}.panel{padding:14px}}
+</style></head><body><main>
+<div class="top"><div><h1>🌸 Mention Bot</h1><div class="sub">Members Dashboard</div></div><span class="pill">Notion-connected directory</span></div>
+<section class="panel"><div class="auth"><input id="key" type="password" placeholder="Bridge API key" autocomplete="current-password"><button id="connect">Connect</button></div><div id="notice">Enter your Bridge API key to load the group directory.</div></section>
+<div class="stats"><section class="stat"><div class="meta">TOTAL MEMBERS</div><div class="num" id="total">—</div></section><section class="stat"><div class="meta">ACTIVE MEMBERS</div><div class="num" id="active">—</div></section></div>
+<div class="actions"><button id="refresh">↻ Refresh Members</button><button id="mention">♡ Mention All</button></div>
+<section class="panel list"><div class="top"><strong>Member List</strong><span class="meta" id="group"></span></div><div id="members" class="meta" style="margin-top:12px">Connect to view members.</div></section>
+</main><script>
+const key=document.getElementById('key'),notice=document.getElementById('notice');
+key.value=sessionStorage.getItem('mention_bridge_key')||'';
+function auth(){return {'X-Bridge-Key':key.value}}
+async function load(){if(!key.value){notice.textContent='Enter your Bridge API key first.';return}
+notice.textContent='Loading members…';try{const r=await fetch('/bridge/members',{headers:auth()});const d=await r.json();if(!r.ok)throw Error(d.error||'Could not load members');sessionStorage.setItem('mention_bridge_key',key.value);
+document.getElementById('total').textContent=d.total;document.getElementById('active').textContent=d.active;document.getElementById('group').textContent='Group '+d.group_id;
+const box=document.getElementById('members');box.replaceChildren();if(!d.members.length){box.textContent='No members yet. Run /all in your Telegram group to collect the member list.'}
+for(const m of d.members){const row=document.createElement('div');row.className='member';const left=document.createElement('div');const n=document.createElement('div');n.className='name';n.textContent=m.name;const meta=document.createElement('div');meta.className='meta';meta.textContent=(m.username?'@'+m.username+' · ':'')+'ID '+m.id;left.append(n,meta);const status=document.createElement('span');status.className='pill';status.textContent='Active';row.append(left,status);box.append(row)}notice.textContent='Connected · directory loaded.'}catch(e){notice.textContent=e.message}}
+async function mention(){if(!key.value){notice.textContent='Enter your Bridge API key first.';return}if(!confirm('Mention all saved members in the connected Telegram group?'))return;notice.textContent='Sending mentions…';try{const r=await fetch('/bridge/mention',{method:'POST',headers:auth()});const d=await r.json();if(!r.ok)throw Error(d.error||'Mention failed');notice.textContent='Mention sent to '+d.members+' members.'}catch(e){notice.textContent=e.message}}
+document.getElementById('connect').onclick=load;document.getElementById('refresh').onclick=load;document.getElementById('mention').onclick=mention;
+if(key.value)load();
+</script></body></html>"""
+
+
+@app.get("/bridge/members")
+def list_members():
+    if not authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    chat_id = target_chat()
+    if not chat_id:
+        return jsonify({"ok": False, "error": "Group not configured. Run /setgroup in the Telegram group."}), 400
+    try:
+        with sqlite3.connect(DB_FILE) as db:
+            rows = db.execute(
+                "SELECT uid,name,seen FROM members WHERE chat=? ORDER BY name COLLATE NOCASE",
+                (chat_id,),
+            ).fetchall()
+        members = []
+        for uid, name, seen in rows:
+            display = name or str(uid)
+            username = display[1:] if display.startswith("@") else ""
+            members.append({"id": int(uid), "name": display, "username": username, "seen": seen})
+        return jsonify({"ok": True, "group_id": chat_id, "total": len(members),
+                        "active": len(members), "members": members})
+    except sqlite3.Error:
+        app.logger.exception("Member list query failed")
+        return jsonify({"ok": False, "error": "Member database is unavailable."}), 500
+
+
+@app.post("/bridge/mention")
+def mention_members():
+    if not authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    chat_id = target_chat()
+    if not chat_id:
+        return jsonify({"ok": False, "error": "Group not configured."}), 400
+    try:
+        with sqlite3.connect(DB_FILE) as db:
+            rows = db.execute(
+                "SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC",
+                (chat_id,),
+            ).fetchall()
+        if not rows:
+            return jsonify({"ok": False, "error": "No saved members. Run /all in Telegram first."}), 400
+        chunks, current = [], "Attention everyone!\\n\\n"
+        for uid, name in rows:
+            mention = '<a href="tg://user?id=' + str(int(uid)) + '">' + html.escape(name or str(uid)) + '</a> '
+            if len(current) + len(mention) > 3800:
+                chunks.append(current)
+                current = ""
+            current += mention
+        if current.strip():
+            chunks.append(current)
+        for chunk in chunks:
+            telegram_call("sendMessage", data={"chat_id": chat_id, "text": chunk, "parse_mode": "HTML"})
+        return jsonify({"ok": True, "members": len(rows), "messages": len(chunks)})
+    except Exception:
+        app.logger.exception("Dashboard mention failed")
+        return jsonify({"ok": False, "error": "Telegram could not send the mentions."}), 502
 
 
 def start_bridge_server():
