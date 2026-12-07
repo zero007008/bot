@@ -513,6 +513,11 @@ async def mtproto_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as exc:
         log.warning("MTProto code sign-in failed: %s", type(exc).__name__)
         await msg.reply_text("Login code မမှန်တော့တာ သို့မဟုတ် သက်တမ်းကုန်သွားတာ ဖြစ်နိုင်တယ်။ /mtlogin နဲ့ ပြန်စပါ။")
+    finally:
+        try:
+            await msg.delete()
+        except Exception:
+            pass
 
 
 async def mtproto_2fa(update: Update, context: ContextTypes.DEFAULT_TYPE):
