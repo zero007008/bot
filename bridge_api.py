@@ -191,7 +191,7 @@ def mention_members():
             ).fetchall()
         if not rows:
             return jsonify({"ok": False, "error": "No saved members. Run /all in Telegram first."}), 400
-        chunks, current = [], "Attention everyone!\\n\\n"
+        chunks, current = [], "Attention everyone!\n\n"
         for uid, name in rows:
             mention = '<a href="tg://user?id=' + str(int(uid)) + '">' + html.escape(name or str(uid)) + '</a> '
             if len(current) + len(mention) > 3800:
