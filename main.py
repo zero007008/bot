@@ -294,7 +294,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/help - commands\n/notion <query> - search Notion\n"
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
-        "/all message - mention members observed by bot\n"
+        "/all message - mention all members known to bot\n"
         "/ask question - ask the AI\n"
         "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\n"
         "/status - status"
@@ -458,6 +458,9 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not target:
         await update.effective_message.reply_text("Set GROUP_CHAT_ID or run this command in the group.")
         return
+    # Commands are excluded from group_activity, so record the /all sender here.
+    if is_group(chat) and update.effective_user:
+        save_member(chat, update.effective_user)
     rows = db.execute("SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 150", (target,)).fetchall()
     if not rows:
         await update.effective_message.reply_text("No members observed yet. Members are recorded after they send a message visible to the bot.")
@@ -759,6 +762,19 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("AI error: " + str(exc)[:300])
 
 
+async def new_group_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Record users Telegram reports as newly joining the group."""
+    msg, chat = update.effective_message, update.effective_chat
+    if not msg or not is_group(chat):
+        return
+    if GROUP_ID and group_id() != chat.id:
+        return
+    if msg.from_user:
+        save_member(chat, msg.from_user)
+    for member in (msg.new_chat_members or []):
+        save_member(chat, member)
+
+
 async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not is_group(chat) or not user or user.is_bot:
@@ -795,6 +811,7 @@ def main():
     app.add_handler(CommandHandler("save", save_reply))
     app.add_handler(CommandHandler("all", all_members))
     app.add_handler(CommandHandler("broadcast", broadcast))
+    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, new_group_members))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ai_message), group=-1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
     start_bridge_server()
