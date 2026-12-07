@@ -20,7 +20,6 @@ from telegram.constants import ChatType
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError, FloodWaitError
-import qrcode
 
 logging.basicConfig(level=logging.INFO)
 # Prevent HTTP client request URLs (which contain the Telegram bot token) from appearing in logs.
@@ -525,34 +524,6 @@ async def setgroup(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "ဒီ Group ကို Redoom Bridge ရဲ့ destination အဖြစ် သိမ်းပြီးပါပြီ။ နောက်တစ်ခါ /broadcast ကို private chat ကနေ သုံးနိုင်ပါပြီ။"
     )
 
-async def _finish_mtproto_qr(context, chat_id, photo_message, qr_login):
-    """Wait for an owner-confirmed Telegram QR login; never handle login codes in chat."""
-    try:
-        await qr_login.wait(timeout=90)
-        caption = (
-            "Telegram account ချိတ်ဆက်ပြီးပါပြီ။ ✅\n"
-            "အသုံးပြုမှုစစ်ရန် /mtstatus ကို ပို့ပါ။"
-        )
-    except asyncio.TimeoutError:
-        caption = "QR သက်တမ်းကုန်သွားပါပြီ။ ပြန်စရန် /mtlogin ကို ပို့ပါ။"
-    except Exception as exc:
-        log.warning("MTProto QR login failed: %s", type(exc).__name__)
-        caption = "QR Login မအောင်မြင်ပါ။ /mtlogin နဲ့ QR အသစ်ပြန်ယူပါ။"
-    finally:
-        if context.application.bot_data.get("mtproto_qr_login") is qr_login:
-            context.application.bot_data.pop("mtproto_qr_login", None)
-            context.application.bot_data.pop("mtproto_qr_task", None)
-
-    try:
-        await context.bot.edit_message_caption(
-            chat_id=chat_id,
-            message_id=photo_message.message_id,
-            caption=caption,
-        )
-    except Exception:
-        await context.bot.send_message(chat_id=chat_id, text=caption)
-
-
 async def mtproto_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat = update.effective_message, update.effective_chat
     if not chat or chat.type != ChatType.PRIVATE:
@@ -570,65 +541,113 @@ async def mtproto_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("Telegram account ချိတ်ဆက်ပြီးသားပါ။ /mtstatus နဲ့ စစ်နိုင်ပါတယ်။")
         return
 
-    active_task = context.application.bot_data.get("mtproto_qr_task")
-    if active_task and not active_task.done():
-        await msg.reply_text("QR Login လုပ်နေဆဲပါ။ အရင်ပို့ထားတဲ့ QR ကို Telegram > Settings > Devices > Link Desktop Device ကနေ Scan လုပ်ပါ။")
+    phone = " ".join(context.args).strip()
+    if not phone:
+        await msg.reply_text("အသုံးပြုပုံ: /mtlogin +959xxxxxxxxx")
         return
-
     try:
-        qr_login = await client.qr_login()
-        qr_image = qrcode.make(qr_login.url)
-        image_buffer = io.BytesIO()
-        qr_image.save(image_buffer, format="PNG")
-        image_buffer.seek(0)
-
-        photo_message = await msg.reply_photo(
-            photo=InputFile(image_buffer, filename="telegram-login-qr.png"),
-            caption=(
-                "🔐 Telegram QR Login\n\n"
-                "1. ကိုယ့် Telegram App ကိုဖွင့်ပါ။\n"
-                "2. Settings → Devices → Link Desktop Device ကိုဝင်ပါ။\n"
-                "3. ဒီ QR ကို ကိုယ်တိုင် Scan လုပ်ပြီး Confirm လုပ်ပါ။\n\n"
-                "Login Code / Password ကို Bot ထဲ မပို့ပါနဲ့။ "
-                "ဒီ QR ကိုလည်း တခြားသူနဲ့ မမျှဝေပါနဲ့။ QR သက်တမ်း 90 စက္ကန့်။"
-            ),
+        sent = await client.send_code_request(phone)
+        context.user_data["mt_phone"] = phone
+        context.user_data["mt_phone_code_hash"] = sent.phone_code_hash
+        await msg.reply_text(
+            "Telegram Login Code ပို့ပြီးပါပြီ။\n"
+            "ဒီ Private Chat ထဲမှာ /mtcode 12345 လို့ပို့ပါ။\n"
+            "Code ကို တခြားသူနဲ့ မမျှဝေပါနဲ့။"
         )
-        context.application.bot_data["mtproto_qr_login"] = qr_login
-        task = asyncio.create_task(
-            _finish_mtproto_qr(context, chat.id, photo_message, qr_login)
-        )
-        context.application.bot_data["mtproto_qr_task"] = task
+    except FloodWaitError as exc:
+        await msg.reply_text(f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။")
     except Exception as exc:
-        log.warning("MTProto QR generation failed: %s", type(exc).__name__)
-        await msg.reply_text("QR Login မစနိုင်ပါ။ Railway မှာ TG_API_ID / TG_API_HASH ကို စစ်ပါ။")
+        log.warning("MTProto code request failed: %s", type(exc).__name__)
+        await msg.reply_text("Login Code မပို့နိုင်ပါ။ ဖုန်းနံပါတ်နဲ့ TG_API_ID / TG_API_HASH ကို စစ်ပါ။")
 
 
 async def mtproto_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat = update.effective_message, update.effective_chat
     if not chat or chat.type != ChatType.PRIVATE or not await admin_only(update, context):
         return
+
+    client = context.application.bot_data.get("mtproto_client")
+    phone = context.user_data.get("mt_phone")
+    code_hash = context.user_data.get("mt_phone_code_hash")
+    code = "".join(context.args).replace(" ", "")
+
+    # Delete the message carrying the one-time code as soon as it is received.
     try:
         await msg.delete()
     except Exception:
         pass
-    await context.bot.send_message(
-        chat_id=chat.id,
-        text="လုံခြုံရေးအတွက် Bot က Telegram Login Code ကို လက်မခံတော့ပါ။ /mtlogin ကိုသုံးပြီး QR ကို ကိုယ်တိုင် Scan လုပ်ပါ။",
-    )
+
+    if not client or not phone or not code_hash or not code:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="အရင် /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။ ပြီးမှ /mtcode 12345 ပို့ပါ။"
+        )
+        return
+    try:
+        await client.sign_in(phone=phone, code=code, phone_code_hash=code_hash)
+        context.user_data.pop("mt_phone_code_hash", None)
+        context.user_data.pop("mt_phone", None)
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="Telegram account ချိတ်ဆက်ပြီးပါပြီ။ ✅ /mtstatus နဲ့ စစ်ပါ။"
+        )
+    except SessionPasswordNeededError:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="Telegram Two-Step Verification ဖွင့်ထားပါတယ်။ ဆက်လုပ်ရန် /mt2fa သင့်စကားဝှက် လို့ပို့ပါ။"
+        )
+    except FloodWaitError as exc:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text=f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။"
+        )
+    except Exception as exc:
+        log.warning("MTProto code sign-in failed: %s", type(exc).__name__)
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="Login Code မမှန်တော့တာ၊ သက်တမ်းကုန်တာ ဖြစ်နိုင်ပါတယ်။ /mtlogin နဲ့ ပြန်စပါ။"
+        )
 
 
 async def mtproto_2fa(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat = update.effective_message, update.effective_chat
     if not chat or chat.type != ChatType.PRIVATE or not await admin_only(update, context):
         return
+
+    client = context.application.bot_data.get("mtproto_client")
+    password = " ".join(context.args)
+
+    # Delete the message carrying the 2FA password immediately.
     try:
         await msg.delete()
     except Exception:
         pass
-    await context.bot.send_message(
-        chat_id=chat.id,
-        text="Telegram Password ကို Bot ထဲ မပို့ပါနဲ့။ /mtlogin နဲ့ QR Login လုပ်ပြီး Telegram App မှာပဲ Confirm လုပ်ပါ။",
-    )
+
+    if not client or not password:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="အသုံးပြုပုံ: /mt2fa သင့် Telegram 2-Step Verification password"
+        )
+        return
+    try:
+        await client.sign_in(password=password)
+        context.user_data.pop("mt_phone_code_hash", None)
+        context.user_data.pop("mt_phone", None)
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="Telegram account ချိတ်ဆက်ပြီးပါပြီ။ ✅ /mtstatus နဲ့ စစ်ပါ။"
+        )
+    except FloodWaitError as exc:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text=f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။"
+        )
+    except Exception as exc:
+        log.warning("MTProto 2FA sign-in failed: %s", type(exc).__name__)
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="2-Step Verification Password မမှန်ပါ။ Telegram မှာ ပြန်စစ်ပါ။"
+        )
 
 
 async def mtproto_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -640,7 +659,7 @@ async def mtproto_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("MTProto မဖွင့်ရသေးပါ။ TG_API_ID / TG_API_HASH လိုအပ်ပါတယ်။")
         return
     authorized = await client.is_user_authorized()
-    await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ QR Login စရန် /mtlogin ကို ပို့ပါ။"))
+    await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။"))
 
 
 async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
