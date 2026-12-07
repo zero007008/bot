@@ -18,6 +18,8 @@ from bridge_api import start_bridge_server
 from telegram import Update, ReactionTypeEmoji, InputFile
 from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telethon import TelegramClient
+from telethon.errors import SessionPasswordNeededError, FloodWaitError
 
 logging.basicConfig(level=logging.INFO)
 # Prevent HTTP client request URLs (which contain the Telegram bot token) from appearing in logs.
@@ -49,7 +51,10 @@ ADMINS = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip().lst
 AUTO_REACT = os.getenv("AUTO_REACT", "true").lower() == "true"
 AUTO_SAVE = os.getenv("SYNC_GROUP_MESSAGES", "false").lower() == "true"
 EMOJI = os.getenv("REACTION_EMOJI", "👍")
-DB_FILE = os.getenv("DB_PATH", "/data/members.sqlite3")
+DB_FILE = os.getenv("DB_PATH", "/persistent/members.sqlite3")
+TG_API_ID = int(os.getenv("TG_API_ID", "0") or 0)
+TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
+TG_SESSION_PATH = os.getenv("TG_SESSION_PATH", "/persistent/telegram_user")
 
 if not TOKEN:
     raise RuntimeError("TELEGRAM_BOT_TOKEN is required")
@@ -94,9 +99,10 @@ async def admin_only(update, context):
         return False
     if user.id in ADMINS:
         return True
-    if is_group(chat):
+    target = chat.id if is_group(chat) else group_id()
+    if target:
         try:
-            member = await context.bot.get_chat_member(chat.id, user.id)
+            member = await context.bot.get_chat_member(target, user.id)
             return member.status in ("administrator", "creator")
         except Exception:
             return False
@@ -276,9 +282,19 @@ async def music_scheduler(app):
 
 async def post_init(app):
     app.bot_data["music_scheduler_task"] = asyncio.create_task(music_scheduler(app))
+    if TG_API_ID and TG_API_HASH:
+        client = TelegramClient(TG_SESSION_PATH, TG_API_ID, TG_API_HASH)
+        await client.connect()
+        app.bot_data["mtproto_client"] = client
+        log.info("MTProto client connected; authorized=%s", await client.is_user_authorized())
+    else:
+        log.warning("MTProto login disabled: set TG_API_ID and TG_API_HASH in Railway Variables.")
 
 
 async def post_shutdown(app):
+    mt_client = app.bot_data.get("mtproto_client")
+    if mt_client:
+        await mt_client.disconnect()
     task = app.bot_data.get("music_scheduler_task")
     if task:
         task.cancel()
@@ -294,7 +310,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/help - commands\n/notion <query> - search Notion\n"
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
-        "/all message - mention all members known to bot\n"
+        "/all message - mention all group members\n"
+        "/mtlogin +phone - connect Telegram account in private chat\n"
+        "/mtstatus - check Telegram account connection\n"
         "/ask question - ask the AI\n"
         "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\n"
         "/status - status"
@@ -449,6 +467,88 @@ async def setgroup(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "ဒီ Group ကို Redoom Bridge ရဲ့ destination အဖြစ် သိမ်းပြီးပါပြီ။ နောက်တစ်ခါ /broadcast ကို private chat ကနေ သုံးနိုင်ပါပြီ။"
     )
 
+async def mtproto_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg, chat = update.effective_message, update.effective_chat
+    if not chat or chat.type != ChatType.PRIVATE:
+        await msg.reply_text("လုံခြုံရေးအတွက် ဒီ command ကို Bot private chat မှာပဲ သုံးပါ။")
+        return
+    if not await admin_only(update, context):
+        await msg.reply_text("Group Admin သာ login လုပ်နိုင်ပါတယ်။")
+        return
+    client = context.application.bot_data.get("mtproto_client")
+    if not client:
+        await msg.reply_text("Railway Variables ထဲမှာ TG_API_ID နဲ့ TG_API_HASH အရင်ထည့်ပါ။")
+        return
+    phone = " ".join(context.args).strip()
+    if not phone:
+        await msg.reply_text("အသုံးပြုပုံ: /mtlogin +959xxxxxxxxx")
+        return
+    try:
+        sent = await client.send_code_request(phone)
+        context.user_data["mt_phone"] = phone
+        context.user_data["mt_phone_code_hash"] = sent.phone_code_hash
+        await msg.reply_text("Telegram login code ပို့ပြီးပါပြီ။ ဒီ private chat ထဲမှာ /mtcode 12345 လို့ပို့ပါ။ Code ကို တခြားသူနဲ့ မမျှဝေပါနဲ့။")
+    except Exception as exc:
+        log.warning("MTProto code request failed: %s", type(exc).__name__)
+        await msg.reply_text("Login code မပို့နိုင်ပါ။ ဖုန်းနံပါတ်နဲ့ API credentials ကို စစ်ပြီး ပြန်စမ်းပါ။")
+
+
+async def mtproto_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg, chat = update.effective_message, update.effective_chat
+    if not chat or chat.type != ChatType.PRIVATE or not await admin_only(update, context):
+        return
+    client = context.application.bot_data.get("mtproto_client")
+    phone = context.user_data.get("mt_phone")
+    code_hash = context.user_data.get("mt_phone_code_hash")
+    code = "".join(context.args).replace(" ", "")
+    if not client or not phone or not code_hash or not code:
+        await msg.reply_text("အရင် /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။ ပြီးမှ /mtcode 12345 ပို့ပါ။")
+        return
+    try:
+        await client.sign_in(phone=phone, code=code, phone_code_hash=code_hash)
+        context.user_data.pop("mt_phone_code_hash", None)
+        await msg.reply_text("Telegram account ချိတ်ဆက်ပြီးပါပြီ။ /mtstatus နဲ့ စစ်ပြီး Group ထဲမှာ /all စမ်းနိုင်ပါပြီ။")
+    except SessionPasswordNeededError:
+        await msg.reply_text("Two-Step Verification ဖွင့်ထားပါတယ်။ /mt2fa သင့်စကားဝှက် လို့ပို့ပါ။ ဒီ command ကို private chat မှာပဲ ပို့ပါ။")
+    except Exception as exc:
+        log.warning("MTProto code sign-in failed: %s", type(exc).__name__)
+        await msg.reply_text("Login code မမှန်တော့တာ သို့မဟုတ် သက်တမ်းကုန်သွားတာ ဖြစ်နိုင်တယ်။ /mtlogin နဲ့ ပြန်စပါ။")
+
+
+async def mtproto_2fa(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg, chat = update.effective_message, update.effective_chat
+    if not chat or chat.type != ChatType.PRIVATE or not await admin_only(update, context):
+        return
+    client = context.application.bot_data.get("mtproto_client")
+    password = " ".join(context.args)
+    if not client or not password:
+        await msg.reply_text("အသုံးပြုပုံ: /mt2fa သင့် Telegram 2-Step Verification password")
+        return
+    try:
+        await client.sign_in(password=password)
+        await msg.reply_text("Telegram account ချိတ်ဆက်ပြီးပါပြီ။ /mtstatus နဲ့ စစ်ပါ။")
+    except Exception as exc:
+        log.warning("MTProto 2FA sign-in failed: %s", type(exc).__name__)
+        await msg.reply_text("2-Step Verification password မမှန်ပါ။ ပြန်စစ်ပါ။")
+    finally:
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+
+
+async def mtproto_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg, chat = update.effective_message, update.effective_chat
+    if not chat or chat.type != ChatType.PRIVATE or not await admin_only(update, context):
+        return
+    client = context.application.bot_data.get("mtproto_client")
+    if not client:
+        await msg.reply_text("MTProto မဖွင့်ရသေးပါ။ TG_API_ID / TG_API_HASH လိုအပ်ပါတယ်။")
+        return
+    authorized = await client.is_user_authorized()
+    await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။"))
+
+
 async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
@@ -456,25 +556,65 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
     target = group_id() or (chat.id if is_group(chat) else None)
     if not target:
-        await update.effective_message.reply_text("Set GROUP_CHAT_ID or run this command in the group.")
+        await update.effective_message.reply_text("အရင် Group ထဲမှာ /setgroup လုပ်ပါ။")
         return
-    # Commands are excluded from group_activity, so record the /all sender here.
     if is_group(chat) and update.effective_user:
         save_member(chat, update.effective_user)
-    rows = db.execute("SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 150", (target,)).fetchall()
-    if not rows:
-        await update.effective_message.reply_text("No members observed yet. Members are recorded after they send a message visible to the bot.")
+
+    client = context.application.bot_data.get("mtproto_client")
+    if not client or not await client.is_user_authorized():
+        await update.effective_message.reply_text("Member အားလုံးကို ရယူဖို့ Telegram account login လိုပါတယ်။ Bot private chat မှာ /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။")
         return
-    text = html.escape(" ".join(context.args) or "Attention everyone!") + "\n\n"
+
+    status_msg = await update.effective_message.reply_text("Group member စာရင်းရယူနေပါတယ်…")
+    try:
+        entity = await client.get_entity(target)
+        count = 0
+        async for member in client.iter_participants(entity, limit=100000):
+            if getattr(member, "bot", False) or getattr(member, "deleted", False):
+                continue
+            name = " ".join(x for x in [getattr(member, "first_name", None), getattr(member, "last_name", None)] if x).strip()
+            name = name or getattr(member, "username", None) or str(member.id)
+            db.execute(
+                "INSERT INTO members(chat,uid,name,seen) VALUES(?,?,?,?) "
+                "ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name,seen=excluded.seen",
+                (target, member.id, name, datetime.now(timezone.utc).isoformat())
+            )
+            count += 1
+            if count % 500 == 0:
+                db.commit()
+        db.commit()
+        rows = db.execute("SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC", (target,)).fetchall()
+        if not rows:
+            await status_msg.edit_text("ဒီ Group မှာ mention လုပ်နိုင်တဲ့ member မတွေ့ပါ။")
+            return
+        await status_msg.edit_text(f"Member {count} ယောက်ကို ရရှိပါပြီ။ Mention ပို့နေပါတယ်…")
+    except FloodWaitError as exc:
+        await status_msg.edit_text(f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။")
+        return
+    except Exception as exc:
+        log.exception("MTProto participant fetch failed")
+        await status_msg.edit_text("Member list မရယူနိုင်ပါ။ User account က Group ထဲဝင်ထားကြောင်း စစ်ပါ။ (" + type(exc).__name__ + ")")
+        return
+
+    prefix = html.escape(" ".join(context.args) or "Attention everyone!") + "\n\n"
+    text = prefix
+    sent = 0
     for uid, name in rows:
         mention = '<a href="tg://user?id=' + str(uid) + '">' + html.escape(name) + '</a> '
         if len(text) + len(mention) > 3800:
             await context.bot.send_message(target, text, parse_mode="HTML")
+            sent += 1
             text = ""
+            await asyncio.sleep(0.4)
         text += mention
-    if text:
+    if text.strip():
         await context.bot.send_message(target, text, parse_mode="HTML")
-
+        sent += 1
+    try:
+        await status_msg.edit_text(f"ပြီးပါပြီ။ Member {len(rows)} ယောက်ကို Mention လုပ်ပြီးပါပြီ။")
+    except Exception:
+        pass
 
 async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -810,6 +950,10 @@ def main():
     app.add_handler(CommandHandler("publish", publish))
     app.add_handler(CommandHandler("save", save_reply))
     app.add_handler(CommandHandler("all", all_members))
+    app.add_handler(CommandHandler("mtlogin", mtproto_login))
+    app.add_handler(CommandHandler("mtcode", mtproto_code))
+    app.add_handler(CommandHandler("mt2fa", mtproto_2fa))
+    app.add_handler(CommandHandler("mtstatus", mtproto_status))
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, new_group_members))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ai_message), group=-1)
