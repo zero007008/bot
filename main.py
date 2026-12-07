@@ -34,6 +34,7 @@ DATA_SOURCE_ID = os.getenv("NOTION_DATA_SOURCE_ID", "").strip()
 PARENT_PAGE_ID = os.getenv("NOTION_PARENT_PAGE_ID", "").strip()
 TITLE_PROPERTY = os.getenv("NOTION_TITLE_PROPERTY", "Name").strip()
 GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
+MEMBERS_DATA_SOURCE_ID = os.getenv("NOTION_MEMBERS_DATA_SOURCE_ID", "42f746cf-b542-817b-82ea-000b0fa54c9d").strip()
 ANNE_API = os.getenv("ANNE_API", os.getenv("anne_api", "")).strip()
 MUSIC_SONGS = [x.strip() for x in os.getenv("MUSIC_SONGS", "").split(";") if x.strip()] or [
     "Kesariya - Arijit Singh", "Perfect - Ed Sheeran", "Until I Found You - Stephen Sanchez",
@@ -164,6 +165,60 @@ def create_notion_page(title, body, image_upload_id=None):
         })
     return notion.pages.create(parent=parent, properties=props, children=blocks[:100])
 
+
+
+def sync_member_records_to_notion(group, records):
+    """Upsert the current Telegram group directory into the dedicated Notion data source."""
+    if not notion:
+        raise RuntimeError("NOTION_API_KEY is not configured.")
+    data_source_id = MEMBERS_DATA_SOURCE_ID
+    existing = {}
+    cursor = None
+    while True:
+        args = {"data_source_id": data_source_id, "page_size": 100,
+                "filter": {"property": "Group ID", "number": {"equals": int(group)}}}
+        if cursor:
+            args["start_cursor"] = cursor
+        result = notion.data_sources.query(**args)
+        for page in result.get("results", []):
+            props = page.get("properties", {})
+            uid_prop = props.get("Telegram User ID", {})
+            uid = uid_prop.get("number")
+            if uid is not None:
+                existing[int(uid)] = page["id"]
+        if not result.get("has_more"):
+            break
+        cursor = result.get("next_cursor")
+
+    synced_at = datetime.now(timezone.utc).isoformat()
+    for record in records:
+        uid = int(record["id"])
+        first = record.get("first_name") or ""
+        last = record.get("last_name") or ""
+        username = record.get("username") or ""
+        display_name = " ".join(x for x in (first, last) if x).strip() or username or str(uid)
+        last_seen = record.get("seen") or synced_at
+        properties = {
+            "Name": {"title": [{"text": {"content": display_name[:2000]}}]},
+            "Telegram User ID": {"number": uid},
+            "Username": {"rich_text": [{"text": {"content": username[:2000]}}] if username else []},
+            "First Name": {"rich_text": [{"text": {"content": first[:2000]}}] if first else []},
+            "Last Name": {"rich_text": [{"text": {"content": last[:2000]}}] if last else []},
+            "Group ID": {"number": int(group)},
+            "Status": {"select": {"name": "Active"}},
+            "Last Seen": {"date": {"start": last_seen}},
+            "Synced At": {"date": {"start": synced_at}},
+        }
+        page_id = existing.get(uid)
+        if page_id:
+            notion.pages.update(page_id=page_id, properties=properties)
+        else:
+            page = notion.pages.create(
+                parent={"type": "data_source_id", "data_source_id": data_source_id},
+                properties=properties,
+            )
+            existing[uid] = page["id"]
+    return len(records)
 
 def upload_notion_file(filename, content_type, file_bytes):
     if not notion:
@@ -575,25 +630,43 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         entity = await client.get_entity(target)
         count = 0
+        member_records = []
         async for member in client.iter_participants(entity, limit=100000):
             if getattr(member, "bot", False) or getattr(member, "deleted", False):
                 continue
-            name = " ".join(x for x in [getattr(member, "first_name", None), getattr(member, "last_name", None)] if x).strip()
-            name = name or getattr(member, "username", None) or str(member.id)
+            first_name = getattr(member, "first_name", None) or ""
+            last_name = getattr(member, "last_name", None) or ""
+            username = getattr(member, "username", None) or ""
+            name = " ".join(x for x in (first_name, last_name) if x).strip()
+            name = name or username or str(member.id)
+            seen_at = datetime.now(timezone.utc).isoformat()
             db.execute(
                 "INSERT INTO members(chat,uid,name,seen) VALUES(?,?,?,?) "
                 "ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name,seen=excluded.seen",
-                (target, member.id, name, datetime.now(timezone.utc).isoformat())
+                (target, member.id, name, seen_at)
             )
+            member_records.append({
+                "id": member.id, "first_name": first_name, "last_name": last_name,
+                "username": username, "seen": seen_at,
+            })
             count += 1
             if count % 500 == 0:
                 db.commit()
         db.commit()
+        notion_synced = 0
+        notion_error = None
+        if notion:
+            try:
+                notion_synced = await asyncio.to_thread(sync_member_records_to_notion, target, member_records)
+            except Exception as exc:
+                notion_error = type(exc).__name__
+                log.exception("Notion member directory sync failed")
         rows = db.execute("SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC", (target,)).fetchall()
         if not rows:
             await status_msg.edit_text("ဒီ Group မှာ mention လုပ်နိုင်တဲ့ member မတွေ့ပါ။")
             return
-        await status_msg.edit_text(f"Member {count} ယောက်ကို ရရှိပါပြီ။ Mention ပို့နေပါတယ်…")
+        sync_note = f"Notion ထဲ {notion_synced} ယောက် သိမ်းပြီးပါပြီ။" if not notion_error else f"Notion sync မအောင်မြင်ပါ ({notion_error})။"
+        await status_msg.edit_text(f"Member {count} ယောက်ရရှိပါပြီ။ {sync_note}\nMention ပို့နေပါတယ်…")
     except FloodWaitError as exc:
         await status_msg.edit_text(f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။")
         return
@@ -617,7 +690,7 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await context.bot.send_message(target, text, parse_mode="HTML")
         sent += 1
     try:
-        await status_msg.edit_text(f"ပြီးပါပြီ။ Member {len(rows)} ယောက်ကို Mention လုပ်ပြီးပါပြီ။")
+        await status_msg.edit_text(f"ပြီးပါပြီ။ Member {len(rows)} ယောက်ကို Mention လုပ်ပြီးပါပြီ။\nNotion sync: {notion_synced}/{count}" + (f" (Error: {notion_error})" if notion_error else ""))
     except Exception:
         pass
 
