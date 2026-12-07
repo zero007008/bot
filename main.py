@@ -625,29 +625,39 @@ async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
-    if not await admin_only(update, context):
-        await query.message.reply_text("Admin only.")
+    if not query:
         return
-    if query.data == "members:list":
-        target = group_id() or (update.effective_chat.id if is_group(update.effective_chat) else None)
-        if not target:
-            await query.message.reply_text("အရင် Group ထဲမှာ /setgroup လုပ်ပါ။")
+    await query.answer()
+    message = update.effective_message
+    try:
+        if not await admin_only(update, context):
+            await message.reply_text("Admin only.")
             return
-        rows = db.execute(
-            "SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 60",
-            (target,),
-        ).fetchall()
-        if not rows:
-            await query.message.reply_text("Member list မရှိသေးပါ။ Group ထဲမှာ /all လုပ်ပါ။")
-            return
-        lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
-        await query.message.reply_text(
-            "🌸 Saved Members\n" + "\n".join(lines),
-            parse_mode="HTML",
-        )
-    elif query.data == "members:all":
-        await all_members(update, context)
+        if query.data == "members:list":
+            target = group_id() or (update.effective_chat.id if is_group(update.effective_chat) else None)
+            if not target:
+                await message.reply_text("Group ID မသတ်မှတ်ရသေးပါ။ Group ထဲမှာ /setgroup လုပ်ပါ။")
+                return
+            rows = db.execute(
+                "SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 60",
+                (target,),
+            ).fetchall()
+            if not rows:
+                await message.reply_text("Member list မရှိသေးပါ။ /syncmembers သို့မဟုတ် /all ကို အရင်လုပ်ပါ။")
+                return
+            lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
+            await message.reply_text(
+                "🌸 Saved Members (ပထမ 60 ယောက်)\n" + "\n".join(lines),
+                parse_mode="HTML",
+            )
+        elif query.data == "members:all":
+            await all_members(update, context)
+    except Exception as exc:
+        log.exception("Members inline button failed: %s", query.data)
+        try:
+            await message.reply_text("Button error: " + type(exc).__name__ + "။ /all သို့မဟုတ် /syncmembers နဲ့ စမ်းကြည့်ပါ။")
+        except Exception:
+            pass
 
 
 async def sync_members_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -763,7 +773,7 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await status_msg.edit_text("Member list မရယူနိုင်ပါ။ User account က Group ထဲဝင်ထားကြောင်း စစ်ပါ။ (" + type(exc).__name__ + ")")
         return
 
-    prefix = html.escape(" ".join(context.args) or "Attention everyone!") + "\n\n"
+    prefix = html.escape(" ".join(context.args or []) or "Attention everyone!") + "\n\n"
     text = prefix
     sent = 0
     for uid, name in rows:
