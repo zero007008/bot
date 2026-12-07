@@ -606,7 +606,7 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(target, text, parse_mode="HTML")
             sent += 1
             text = ""
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(1.1)
         text += mention
     if text.strip():
         await context.bot.send_message(target, text, parse_mode="HTML")
