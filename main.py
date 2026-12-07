@@ -376,8 +376,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def extract_song_request(text):
     cleaned = text.strip()
-    # Remove common Annie/music request phrases; whatever remains is the requested title.
-    cleaned = re.sub(r"(?i)annie\s*music|annie|အန်နီ", " ", cleaned)
+    # Accept both "Anne" (the user's shorthand) and "AnnieMusic".
+    cleaned = re.sub(r"(?i)annie\s*music|annie|anne|အန်နီ", " ", cleaned)
     cleaned = re.sub(r"သီချင်း|သချင်း|သီခ်င္း|တစ်ပုဒ်လောက်|တစ်ပုဒ်|တပုဒ်လောက်|တပုဒ်|လောက်|ကနေ|ပေးပါ|ပို့ပေးပါ|ဖွင့်ပေးပါ|လိုချင်တယ်|လိုချင်လို့|တောင်းချင်တယ်|ပို့|ပေး|လေး|တစ်ပုဒ်လောက်|တစ်ပုဒ်", " ", cleaned)
     cleaned = re.sub(r"[,။!?၊:：]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" -")
@@ -1024,7 +1024,7 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     prompt = msg.text.strip()
     is_music_request = (
-        any(term in prompt.lower() for term in ("annie", "anniemusic", "အန်နီ"))
+        any(term in prompt.lower() for term in ("annie", "anniemusic", "anne", "အန်နီ"))
         and any(term in prompt.lower() for term in ("သီချင်း", "သချင်း", "သီခ်င္း", "song", "သီချင်းလေး"))
     )
     if is_music_request:
