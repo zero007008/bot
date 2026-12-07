@@ -643,7 +643,7 @@ async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
         await query.message.reply_text(
-            "🌸 Saved Members\n" + "\\n".join(lines),
+            "🌸 Saved Members\n" + "\n".join(lines),
             parse_mode="HTML",
         )
     elif query.data == "members:all":
