@@ -896,12 +896,24 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception as exc:
                 notion_error = type(exc).__name__
                 log.exception("Notion member directory sync failed")
-        rows = db.execute("SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC", (target,)).fetchall()
+        # Build the mention list only from this live Telegram scan.
+        # Keying by Telegram user ID guarantees one mention per account,
+        # and avoids stale/duplicate rows from the local member database.
+        unique_members = {}
+        for record in member_records:
+            uid = int(record["id"])
+            first = record.get("first_name") or ""
+            last = record.get("last_name") or ""
+            username = record.get("username") or ""
+            name = " ".join(x for x in (first, last) if x).strip() or username or str(uid)
+            unique_members[uid] = name
+        rows = sorted(unique_members.items(), key=lambda item: item[1].casefold())
         if not rows:
             await status_msg.edit_text("ဒီ Group မှာ mention လုပ်နိုင်တဲ့ member မတွေ့ပါ။")
             return
+        count = len(rows)
         sync_note = f"Notion ထဲ {notion_synced} ယောက် သိမ်းပြီးပါပြီ။" if not notion_error else f"Notion sync မအောင်မြင်ပါ ({notion_error})။"
-        await status_msg.edit_text(f"Member {count} ယောက်ရရှိပါပြီ။ {sync_note}\nMention ပို့နေပါတယ်…")
+        await status_msg.edit_text(f"Member {count} ယောက်ရရှိပါပြီ။ {sync_note}\nထပ်နေသော User ID များကို ဖယ်ပြီး Mention ပို့နေပါတယ်…")
     except FloodWaitError as exc:
         await status_msg.edit_text(f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။")
         return
