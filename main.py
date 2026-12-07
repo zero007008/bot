@@ -650,6 +650,53 @@ async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await all_members(update, context)
 
 
+async def sync_members_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        await update.effective_message.reply_text("Admin only.")
+        return
+    chat = update.effective_chat
+    target = group_id() or (chat.id if is_group(chat) else None)
+    if not target:
+        await update.effective_message.reply_text("အရင် Group ထဲမှာ /setgroup လုပ်ပါ။")
+        return
+    client = context.application.bot_data.get("mtproto_client")
+    if not client or not await client.is_user_authorized():
+        await update.effective_message.reply_text("Telegram account login လုပ်ထားဖို့လိုပါတယ်။ /mtstatus နဲ့စစ်ပါ။")
+        return
+    status_msg = await update.effective_message.reply_text("🌸 Member စာရင်းကို ရယူပြီး Notion ထဲသိမ်းနေပါတယ်…")
+    try:
+        entity = await client.get_entity(target)
+        records = []
+        async for member in client.iter_participants(entity, limit=100000):
+            if getattr(member, "bot", False) or getattr(member, "deleted", False):
+                continue
+            first = getattr(member, "first_name", None) or ""
+            last = getattr(member, "last_name", None) or ""
+            username = getattr(member, "username", None) or ""
+            name = " ".join(x for x in (first, last) if x).strip() or username or str(member.id)
+            seen_at = datetime.now(timezone.utc).isoformat()
+            db.execute(
+                "INSERT INTO members(chat,uid,name,seen) VALUES(?,?,?,?) "
+                "ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name,seen=excluded.seen",
+                (target, member.id, name, seen_at),
+            )
+            records.append({"id": member.id, "first_name": first, "last_name": last,
+                            "username": username, "seen": seen_at})
+            if len(records) % 500 == 0:
+                db.commit()
+        db.commit()
+        if not notion:
+            await status_msg.edit_text(f"Member {len(records)} ယောက်ကို local DB မှာသိမ်းပြီးပါပြီ။ NOTION_API_KEY မရှိသေးပါ။")
+            return
+        synced = await asyncio.to_thread(sync_member_records_to_notion, target, records)
+        await status_msg.edit_text(f"ပြီးပါပြီ 🌸\nMember {len(records)} ယောက်ရယူပြီး\nNotion ထဲ {synced} ယောက် sync လုပ်ပြီးပါပြီ။")
+    except FloodWaitError as exc:
+        await status_msg.edit_text(f"Telegram က {exc.seconds} စက္ကန့်စောင့်ခိုင်းနေပါတယ်။")
+    except Exception as exc:
+        log.exception("Member-only Notion sync failed")
+        await status_msg.edit_text("Member sync မအောင်မြင်ပါ: " + type(exc).__name__)
+
+
 async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
@@ -1070,6 +1117,7 @@ def main():
     app.add_handler(CommandHandler("save", save_reply))
     app.add_handler(CommandHandler("all", all_members))
     app.add_handler(CommandHandler("members", members_menu))
+    app.add_handler(CommandHandler("syncmembers", sync_members_only))
     app.add_handler(CallbackQueryHandler(members_button, pattern=r"^members:(list|all)$"))
     app.add_handler(CommandHandler("mtlogin", mtproto_login))
     app.add_handler(CommandHandler("mtcode", mtproto_code))
