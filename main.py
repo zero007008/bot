@@ -8,6 +8,7 @@ import random
 import re
 import sqlite3
 import httpx
+import qrcode
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
