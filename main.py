@@ -627,14 +627,29 @@ async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query:
         return
-    await query.answer()
-    message = update.effective_message
+
+    # Acknowledge the callback immediately so Telegram stops the button spinner.
     try:
-        if not await admin_only(update, context):
+        await query.answer("လုပ်ဆောင်နေပါတယ်…")
+    except Exception:
+        log.exception("Could not acknowledge members callback")
+
+    message = query.message
+    if not message:
+        log.error("Members callback has no message: %s", query.data)
+        return
+
+    log.info("Members callback received: %s from user=%s chat=%s",
+             query.data, query.from_user.id if query.from_user else None,
+             message.chat_id)
+    try:
+        allowed = await asyncio.wait_for(admin_only(update, context), timeout=12)
+        if not allowed:
             await message.reply_text("Admin only.")
             return
+
         if query.data == "members:list":
-            target = group_id() or (update.effective_chat.id if is_group(update.effective_chat) else None)
+            target = group_id() or (message.chat_id if message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else None)
             if not target:
                 await message.reply_text("Group ID မသတ်မှတ်ရသေးပါ။ Group ထဲမှာ /setgroup လုပ်ပါ။")
                 return
@@ -643,7 +658,7 @@ async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (target,),
             ).fetchall()
             if not rows:
-                await message.reply_text("Member list မရှိသေးပါ။ /syncmembers သို့မဟုတ် /all ကို အရင်လုပ်ပါ။")
+                await message.reply_text("Member list မရှိသေးပါ။ /syncmembers ကို အရင်လုပ်ပါ။")
                 return
             lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
             await message.reply_text(
@@ -651,13 +666,18 @@ async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
             )
         elif query.data == "members:all":
+            # all_members posts a progress message before doing the slower MTProto scan.
             await all_members(update, context)
+        else:
+            await message.reply_text("ဒီ button ကို မသိရှိပါ။ /members ကို ပြန်ခေါ်ပါ။")
+    except asyncio.TimeoutError:
+        await message.reply_text("Admin စစ်ဆေးချိန်ကြာနေပါတယ်။ ခဏနေရင် ပြန်နှိပ်ပါ။")
     except Exception as exc:
         log.exception("Members inline button failed: %s", query.data)
         try:
             await message.reply_text("Button error: " + type(exc).__name__ + "။ /all သို့မဟုတ် /syncmembers နဲ့ စမ်းကြည့်ပါ။")
         except Exception:
-            pass
+            log.exception("Could not send members button error reply")
 
 
 async def sync_members_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
