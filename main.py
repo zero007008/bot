@@ -640,7 +640,7 @@ async def mtproto_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("MTProto မဖွင့်ရသေးပါ။ TG_API_ID / TG_API_HASH လိုအပ်ပါတယ်။")
         return
     authorized = await client.is_user_authorized()
-    await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ /mtlogin +ဖုန်းနံပါတ် လုပ်ပါ။"))
+    await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ QR Login စရန် /mtlogin ကို ပို့ပါ။"))
 
 
 async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
