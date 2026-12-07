@@ -940,14 +940,14 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if source.reply_to_message:
         await context.bot.copy_message(target, source.chat_id, source.reply_to_message.message_id)
-        await source.reply_text("Message/media sent.")
+        await source.reply_text("စာကို Group ထဲသို့ ရောက်ပါပြီ။")
     else:
         text = " ".join(context.args).strip()
         if not text:
             await source.reply_text("Usage: /broadcast message (or reply to a media message).")
             return
         await context.bot.send_message(target, text)
-        await source.reply_text("Announcement sent.")
+        await source.reply_text("စာကို Group ထဲသို့ ရောက်ပါပြီ။")
 
 
 
