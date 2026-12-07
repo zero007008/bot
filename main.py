@@ -20,6 +20,7 @@ from telegram import Update, ReactionTypeEmoji, InputFile, InlineKeyboardButton,
 from telegram.constants import ChatType
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telethon import TelegramClient
+from telethon.sessions import StringSession
 from telethon.errors import SessionPasswordNeededError, FloodWaitError
 
 logging.basicConfig(level=logging.INFO)
@@ -339,7 +340,13 @@ async def music_scheduler(app):
 async def post_init(app):
     app.bot_data["music_scheduler_task"] = asyncio.create_task(music_scheduler(app))
     if TG_API_ID and TG_API_HASH:
-        client = TelegramClient(TG_SESSION_PATH, TG_API_ID, TG_API_HASH)
+        imported_session_path = Path(TG_SESSION_PATH + ".sessionstring")
+        if imported_session_path.exists():
+            session_value = imported_session_path.read_text(encoding="utf-8").strip()
+            client = TelegramClient(StringSession(session_value), TG_API_ID, TG_API_HASH)
+            log.info("Loading imported MTProto StringSession from persistent storage.")
+        else:
+            client = TelegramClient(TG_SESSION_PATH, TG_API_ID, TG_API_HASH)
         await client.connect()
         app.bot_data["mtproto_client"] = client
         log.info("MTProto client connected; authorized=%s", await client.is_user_authorized())
