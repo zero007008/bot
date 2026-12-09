@@ -941,25 +941,107 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         pass
 
+def notion_member_ids_for_group(target_group):
+    """Return unique active Telegram user IDs from the existing Mention Bot Members data source."""
+    if not notion:
+        raise RuntimeError("NOTION_API_KEY is not configured.")
+    ids = set()
+    cursor = None
+    while True:
+        args = {
+            "data_source_id": MEMBERS_DATA_SOURCE_ID,
+            "page_size": 100,
+            "filter": {
+                "and": [
+                    {"property": "Group ID", "number": {"equals": int(target_group)}},
+                    {"property": "Status", "select": {"equals": "Active"}},
+                ]
+            },
+        }
+        if cursor:
+            args["start_cursor"] = cursor
+        result = notion.data_sources.query(**args)
+        for page in result.get("results", []):
+            props = page.get("properties", {})
+            value = (props.get("Telegram User ID") or {}).get("number")
+            if value is not None:
+                ids.add(int(value))
+        if not result.get("has_more"):
+            break
+        cursor = result.get("next_cursor")
+    return sorted(ids)
+
+
 async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
         return
+
     source = update.effective_message
     target = group_id() or (source.chat_id if is_group(source.chat) else None)
     if not target:
-        await source.reply_text("Set GROUP_CHAT_ID or use this command in the group.")
+        await source.reply_text("Setgroup ကို target Group ထဲမှာ အရင်လုပ်ပါ။")
         return
-    if source.reply_to_message:
-        await context.bot.copy_message(target, source.chat_id, source.reply_to_message.message_id)
-        await source.reply_text("စာကို Group ထဲသို့ ရောက်ပါပြီ။")
-    else:
-        text = " ".join(context.args).strip()
-        if not text:
-            await source.reply_text("Usage: /broadcast message (or reply to a media message).")
-            return
-        await context.bot.send_message(target, text)
-        await source.reply_text("စာကို Group ထဲသို့ ရောက်ပါပြီ။")
+
+    is_media = bool(source.reply_to_message)
+    text = " ".join(context.args).strip()
+    if not is_media and not text:
+        await source.reply_text(
+            "အသုံးပြုပုံ: /broadcast ပို့ချင်တဲ့စာ\n"
+            "Media ပို့ရန် media message ကို reply လုပ်ပြီး /broadcast ပို့ပါ။"
+        )
+        return
+
+    # Send to the configured group first; this remains independent of DM availability.
+    try:
+        if is_media:
+            await context.bot.copy_message(
+                chat_id=target,
+                from_chat_id=source.chat_id,
+                message_id=source.reply_to_message.message_id,
+            )
+        else:
+            await context.bot.send_message(chat_id=target, text=text)
+    except Exception as exc:
+        log.exception("Group broadcast delivery failed")
+        await source.reply_text("Group ထဲကို ပို့မရပါ။ " + type(exc).__name__)
+        return
+
+    try:
+        recipient_ids = await asyncio.to_thread(notion_member_ids_for_group, target)
+    except Exception as exc:
+        log.exception("Notion member lookup failed during broadcast")
+        await source.reply_text(
+            "Group ထဲသို့ ရောက်ပါပြီ။\n"
+            "DM မပို့နိုင်သေးပါ — Notion Member DB ဖတ်မရပါ (" + type(exc).__name__ + ")။"
+        )
+        return
+
+    delivered = 0
+    failed = 0
+    for user_id in recipient_ids:
+        try:
+            if is_media:
+                await context.bot.copy_message(
+                    chat_id=user_id,
+                    from_chat_id=source.chat_id,
+                    message_id=source.reply_to_message.message_id,
+                )
+            else:
+                await context.bot.send_message(chat_id=user_id, text=text)
+            delivered += 1
+        except Exception as exc:
+            # Telegram only allows a bot to DM users who have opened the bot first.
+            # Count blocked/not-started users and continue with the remaining recipients.
+            failed += 1
+            log.info("Broadcast DM skipped for one member (%s)", type(exc).__name__)
+        await asyncio.sleep(0.05)
+
+    await source.reply_text(
+        "Group ထဲသို့ ရောက်ပါပြီ။\n"
+        f"DM ပို့ပြီး: {delivered} ယောက်\n"
+        f"DM မရောက်: {failed} ယောက်"
+    )
 
 
 
