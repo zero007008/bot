@@ -198,7 +198,7 @@ def sync_member_records_to_notion(group, records):
         first = record.get("first_name") or ""
         last = record.get("last_name") or ""
         username = record.get("username") or ""
-        display_name = " ".join(x for x in (first, last) if x).strip() or username or str(uid)
+        display_name = " ".join(x for x in (first, last) if x).strip() or username or "အမည်မသိ Member"
         last_seen = record.get("seen") or synced_at
         properties = {
             "Name": {"title": [{"text": {"content": display_name[:2000]}}]},
@@ -873,7 +873,7 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
             last_name = getattr(member, "last_name", None) or ""
             username = getattr(member, "username", None) or ""
             name = " ".join(x for x in (first_name, last_name) if x).strip()
-            name = name or username or str(member.id)
+            name = name or username or "အမည်မသိ Member"
             seen_at = datetime.now(timezone.utc).isoformat()
             db.execute(
                 "INSERT INTO members(chat,uid,name,seen) VALUES(?,?,?,?) "
