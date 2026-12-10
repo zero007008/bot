@@ -461,8 +461,9 @@ def update_notion_activity(chat_id, rows):
     cursor = None
     total_members = active_members = updated = 0
     while True:
-        args = {"data_source_id": MEMBERS_DATA_SOURCE_ID, "page_size": 100,
-                "filter": {"property": "Group ID", "number": {"equals": int(chat_id)}}}
+        # Activity report covers every human member in the shared Notion directory,
+        # including members stored under the other group ID.
+        args = {"data_source_id": MEMBERS_DATA_SOURCE_ID, "page_size": 100}
         if cursor:
             args["start_cursor"] = cursor
         result = notion.data_sources.query(**args)
