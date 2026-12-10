@@ -21,6 +21,7 @@ from telegram.constants import ChatType
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telethon import TelegramClient
 from telethon.sessions import StringSession
+from openpyxl import Workbook
 from telethon.errors import SessionPasswordNeededError, FloodWaitError
 
 logging.basicConfig(level=logging.INFO)
@@ -228,6 +229,8 @@ def sync_member_records_to_notion(group, records):
         }
         page_id = existing.get(uid)
         if page_id:
+            # Deliberately do not include "NUCS -ID" in sync properties: this is a manually maintained field.
+            # Notion partial property updates leave omitted fields unchanged.
             notion.pages.update(page_id=page_id, properties=properties)
         else:
             page = notion.pages.create(
@@ -388,7 +391,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/help - commands\n/notion <query> - search Notion\n"
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
-        "/members - show saved group member list\\n"
+        "/members - export Notion member database as Excel\\n"
         "/syncmembers - refresh member list and sync to Notion\\n"
         "/all message - mention all group members\n"
         "/mtlogin +phone - connect Telegram account in private chat\n"
@@ -852,6 +855,79 @@ async def mtproto_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.reply_text("Telegram account: " + ("ချိတ်ဆက်ပြီး ✅" if authorized else "မချိတ်ဆက်ရသေးပါ။ /mtlogin ကို ဖုန်းနံပါတ်ပါ/မပါ သုံးနိုင်ပါတယ်။"))
 
 
+def _notion_text(prop):
+    if not prop:
+        return ""
+    kind = prop.get("type")
+    if kind == "title":
+        items = prop.get("title", [])
+    elif kind == "rich_text":
+        items = prop.get("rich_text", [])
+    else:
+        return ""
+    return "".join(item.get("plain_text", "") for item in items)
+
+
+def export_notion_members_excel(group):
+    """Build an Excel export from the Notion member directory for one Telegram group."""
+    if not notion:
+        raise RuntimeError("NOTION_API_KEY is not configured.")
+
+    headers = [
+        "Name", "First Name", "Last Name", "Username", "Telegram User ID",
+        "NUCS -ID", "Status", "Activity %", "Last Seen", "Synced At", "Group ID",
+    ]
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Members"
+    sheet.append(headers)
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = f"A1:K1"
+
+    cursor = None
+    count = 0
+    while True:
+        args = {
+            "data_source_id": MEMBERS_DATA_SOURCE_ID,
+            "page_size": 100,
+            "filter": {"property": "Group ID", "number": {"equals": int(group)}},
+        }
+        if cursor:
+            args["start_cursor"] = cursor
+        result = notion.data_sources.query(**args)
+        for page in result.get("results", []):
+            props = page.get("properties", {})
+            status_prop = props.get("Status", {}).get("select") or {}
+            activity_prop = props.get("Activity %", {}).get("number")
+            last_seen = (props.get("Last Seen", {}).get("date") or {}).get("start") or ""
+            synced_at = (props.get("Synced At", {}).get("date") or {}).get("start") or ""
+            sheet.append([
+                _notion_text(props.get("Name")),
+                _notion_text(props.get("First Name")),
+                _notion_text(props.get("Last Name")),
+                _notion_text(props.get("Username")),
+                (props.get("Telegram User ID") or {}).get("number"),
+                _notion_text(props.get("NUCS -ID")),
+                status_prop.get("name", ""),
+                activity_prop,
+                last_seen,
+                synced_at,
+                (props.get("Group ID") or {}).get("number"),
+            ])
+            count += 1
+        if not result.get("has_more"):
+            break
+        cursor = result.get("next_cursor")
+
+    # Keep columns readable without changing the source database.
+    widths = [28, 20, 20, 22, 20, 18, 14, 14, 26, 26, 18]
+    for index, width in enumerate(widths, 1):
+        sheet.column_dimensions[chr(64 + index)].width = width
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue(), count
+
+
 async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
@@ -862,21 +938,26 @@ async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not target:
         await update.effective_message.reply_text("Group ID မသတ်မှတ်ရသေးပါ။ Group ထဲမှာ /setgroup လုပ်ပါ။")
         return
-
-    rows = db.execute(
-        "SELECT uid,name FROM members WHERE chat=? ORDER BY seen DESC LIMIT 60",
-        (target,),
-    ).fetchall()
-    if not rows:
-        await update.effective_message.reply_text("Member list မရှိသေးပါ။ /syncmembers ကို အရင်လုပ်ပါ။")
+    if not notion:
+        await update.effective_message.reply_text("Notion ချိတ်ဆက်မှု မရှိသေးပါ။")
         return
 
-    lines = [f"👤 {html.escape(name or str(uid))} · <code>{uid}</code>" for uid, name in rows]
-    await update.effective_message.reply_text(
-        "🌸 Member List (ပထမ 60 ယောက်)\n" + "\n".join(lines)
-        + "\n\nအားလုံးကို mention လုပ်ရန်: /all",
-        parse_mode="HTML",
-    )
+    status_msg = await update.effective_message.reply_text("📊 Notion Member DB ကို Excel ပြောင်းနေပါတယ်…")
+    try:
+        file_bytes, count = await asyncio.to_thread(export_notion_members_excel, target)
+        if count == 0:
+            await status_msg.edit_text("ဒီ Group အတွက် Notion Member DB ထဲမှာ အချက်အလက်မရှိသေးပါ။")
+            return
+        filename = f"members_{target}.xlsx"
+        await context.bot.send_document(
+            chat_id=chat.id,
+            document=InputFile(io.BytesIO(file_bytes), filename=filename),
+            caption=f"🌸 Mention Bot Members · {count} ယောက်",
+        )
+        await status_msg.delete()
+    except Exception as exc:
+        log.exception("Member Excel export failed")
+        await status_msg.edit_text("Excel ထုတ်မရပါ: " + type(exc).__name__)
 
 
 async def members_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
