@@ -54,6 +54,8 @@ MUSIC_HOURS = (8, 13, 19)
 ADMINS = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip().lstrip("-").isdigit()}
 AUTO_REACT = os.getenv("AUTO_REACT", "true").lower() == "true"
 AUTO_SAVE = os.getenv("SYNC_GROUP_MESSAGES", "false").lower() == "true"
+# Limit Notion writes: refresh group percentages at most once per minute while messages arrive.
+last_activity_refresh = {}
 EMOJI = os.getenv("REACTION_EMOJI", "👍")
 DB_FILE = os.getenv("DB_PATH", "/persistent/members.sqlite3")
 TG_API_ID = int(os.getenv("TG_API_ID", "0") or 0)
@@ -1591,19 +1593,47 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.set_message_reaction(chat.id, msg.message_id, [ReactionTypeEmoji(EMOJI)])
         except Exception as exc:
             log.debug("Reaction unavailable: %s", exc)
-    if auto_save_enabled() and notion and (DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID) and not (msg.text or "").startswith("/"):
-        day = datetime.now(MUSIC_TIMEZONE).date().isoformat()
-        db.execute(
-            "INSERT INTO activity_counts(chat,uid,day,name,message_count) VALUES(?,?,?,?,1) "
-            "ON CONFLICT(chat,uid,day) DO UPDATE SET name=excluded.name,message_count=activity_counts.message_count+1",
-            (chat.id, user.id, day, user.full_name or user.username or "အမည်မသိ Member"),
-        )
-        db.commit()
-        body = "Group: " + str(chat.title or chat.id) + "\nSender: " + user.full_name + "\nDate: " + msg.date.isoformat() + "\n\n" + message_text(msg)
+
+    if not auto_save_enabled() or not notion or not MEMBERS_DATA_SOURCE_ID:
+        return
+    if (msg.text or "").startswith("/"):
+        return
+
+    day = datetime.now(MUSIC_TIMEZONE).date().isoformat()
+    db.execute(
+        "INSERT INTO activity_counts(chat,uid,day,name,message_count) VALUES(?,?,?,?,1) "
+        "ON CONFLICT(chat,uid,day) DO UPDATE SET name=excluded.name,message_count=activity_counts.message_count+1",
+        (chat.id, user.id, day, user.full_name or user.username or "အမည်မသိ Member"),
+    )
+    db.commit()
+
+    # Keep Notion Activity % fresh automatically, without sending reports to the group.
+    # Recalculate the whole group's percentages once per minute to avoid excessive API calls.
+    now_ts = datetime.now(timezone.utc).timestamp()
+    if now_ts - last_activity_refresh.get(chat.id, 0) >= 60:
+        last_activity_refresh[chat.id] = now_ts
         try:
-            await asyncio.to_thread(create_notion_page, "Group message - " + user.full_name + " - " + str(msg.message_id), body)
+            rows = await asyncio.to_thread(activity_snapshot, chat.id, day)
+            await asyncio.to_thread(update_notion_activity, chat.id, rows)
         except Exception:
-            log.exception("Automatic Notion sync failed")
+            log.exception("Automatic Notion Activity % refresh failed")
+
+    # Save the message itself only when a general Notion destination is configured.
+    if DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID:
+        body = (
+            "Group: " + str(chat.title or chat.id)
+            + "\\nSender: " + user.full_name
+            + "\\nDate: " + msg.date.isoformat()
+            + "\\n\\n" + message_text(msg)
+        )
+        try:
+            await asyncio.to_thread(
+                create_notion_page,
+                "Group message - " + user.full_name + " - " + str(msg.message_id),
+                body,
+            )
+        except Exception:
+            log.exception("Automatic Notion message save failed")
 
 
 def main():
