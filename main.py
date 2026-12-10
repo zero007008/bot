@@ -868,21 +868,21 @@ def _notion_text(prop):
     return "".join(item.get("plain_text", "") for item in items)
 
 
-def export_notion_members_excel(group):
-    """Build an Excel export from the Notion member directory for one Telegram group."""
+def export_notion_members_excel(group=None):
+    """Export every saved member in the Mention Bot directory, across groups."""
     if not notion:
         raise RuntimeError("NOTION_API_KEY is not configured.")
 
     headers = [
-        "Name", "First Name", "Last Name", "Username", "Telegram User ID",
-        "NUCS -ID", "Status", "Activity %", "Last Seen", "Synced At", "Group ID",
+        "No.", "Name", "NUCS-ID", "Username",
+        "Activity %", "Status", "Last Seen", "Synced At",
     ]
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Members"
     sheet.append(headers)
     sheet.freeze_panes = "A2"
-    sheet.auto_filter.ref = f"A1:K1"
+    sheet.sheet_view.showGridLines = False
 
     cursor = None
     count = 0
@@ -890,7 +890,6 @@ def export_notion_members_excel(group):
         args = {
             "data_source_id": MEMBERS_DATA_SOURCE_ID,
             "page_size": 100,
-            "filter": {"property": "Group ID", "number": {"equals": int(group)}},
         }
         if cursor:
             args["start_cursor"] = cursor
@@ -901,33 +900,70 @@ def export_notion_members_excel(group):
             activity_prop = props.get("Activity %", {}).get("number")
             last_seen = (props.get("Last Seen", {}).get("date") or {}).get("start") or ""
             synced_at = (props.get("Synced At", {}).get("date") or {}).get("start") or ""
+            nucs_id = _notion_text(props.get("NUCS -ID")).strip()
+            name = _notion_text(props.get("Name")).strip()
+            username = _notion_text(props.get("Username")).strip()
             sheet.append([
-                _notion_text(props.get("Name")),
-                _notion_text(props.get("First Name")),
-                _notion_text(props.get("Last Name")),
-                _notion_text(props.get("Username")),
-                (props.get("Telegram User ID") or {}).get("number"),
-                _notion_text(props.get("NUCS -ID")),
-                status_prop.get("name", ""),
-                activity_prop,
-                last_seen,
-                synced_at,
-                (props.get("Group ID") or {}).get("number"),
+                count + 1,
+                name or "အမည်မသိ",
+                nucs_id or "မထည့်ရသေး",
+                ("@" + username.lstrip("@")) if username else "—",
+                activity_prop if activity_prop is not None else 0,
+                status_prop.get("name", "—"),
+                last_seen[:10] if last_seen else "—",
+                synced_at[:10] if synced_at else "—",
             ])
             count += 1
         if not result.get("has_more"):
             break
         cursor = result.get("next_cursor")
 
-    # Keep columns readable without changing the source database.
-    widths = [28, 20, 20, 22, 20, 18, 14, 14, 26, 26, 18]
-    for index, width in enumerate(widths, 1):
-        sheet.column_dimensions[chr(64 + index)].width = width
-    sheet.auto_filter.ref = f"A1:K{count + 1}"
+    # A clean, readable Excel table with filters and alternating row bands.
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    if count:
+        table = Table(displayName="MentionBotMembers", ref=f"A1:H{count + 1}")
+        table.tableStyleInfo = TableStyleInfo(
+            name="TableStyleMedium2",
+            showFirstColumn=False,
+            showLastColumn=False,
+            showRowStripes=True,
+            showColumnStripes=False,
+        )
+        sheet.add_table(table)
+
+    for cell in sheet[1]:
+        cell.font = Font(name="Arial", bold=True, color="FFFFFF", size=11)
+        cell.fill = PatternFill("solid", fgColor="5B3A82")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[1].height = 26
+
+    widths = {"A": 8, "B": 34, "C": 20, "D": 22, "E": 14, "F": 14, "G": 16, "H": 16}
+    for column, width in widths.items():
+        sheet.column_dimensions[column].width = width
+    for row in sheet.iter_rows(min_row=2, max_row=count + 1):
+        for cell in row:
+            cell.alignment = Alignment(vertical="center")
+        row[0].alignment = Alignment(horizontal="center", vertical="center")
+        row[2].alignment = Alignment(horizontal="center", vertical="center")
+        row[4].alignment = Alignment(horizontal="center", vertical="center")
+        row[5].alignment = Alignment(horizontal="center", vertical="center")
+        row[6].alignment = Alignment(horizontal="center", vertical="center")
+        row[7].alignment = Alignment(horizontal="center", vertical="center")
+        row[4].number_format = '0.0"%"'
+        sheet.row_dimensions[row[0].row].height = 22
+
+    sheet.auto_filter.ref = f"A1:H{count + 1}"
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.page_setup.orientation = "landscape"
+    sheet.print_title_rows = "1:1"
+
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue(), count
-
 
 async def members_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
