@@ -70,6 +70,12 @@ db = sqlite3.connect(DB_FILE, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name TEXT, seen TEXT, PRIMARY KEY(chat,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 db.execute("CREATE TABLE IF NOT EXISTS dice_games (chat_id INTEGER PRIMARY KEY, target INTEGER NOT NULL, player1_id INTEGER NOT NULL, player1_name TEXT NOT NULL, player2_id INTEGER, player2_name TEXT, turn_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
+db.execute("CREATE TABLE IF NOT EXISTS dice_players (chat_id INTEGER NOT NULL, uid INTEGER NOT NULL, name TEXT NOT NULL, joined_order INTEGER NOT NULL, round_rolled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,uid))")
+dice_columns = {row[1] for row in db.execute("PRAGMA table_info(dice_games)").fetchall()}
+if "is_closed" not in dice_columns:
+    db.execute("ALTER TABLE dice_games ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0")
+if "round_no" not in dice_columns:
+    db.execute("ALTER TABLE dice_games ADD COLUMN round_no INTEGER NOT NULL DEFAULT 1")
 db.execute("CREATE TABLE IF NOT EXISTS music_sent (run_date TEXT NOT NULL, slot TEXT NOT NULL, song TEXT NOT NULL, PRIMARY KEY(run_date,slot))")
 db.execute("CREATE TABLE IF NOT EXISTS activity_counts (chat INTEGER NOT NULL, uid INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL, message_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat,uid,day))")
 db.commit()
@@ -1313,64 +1319,80 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("🎲 ဒီဂိမ်းကို Group ထဲမှာပဲ ကစားနိုင်ပါတယ်။")
         return
 
-    # /dice 4 starts a new two-player game. The starter takes the first roll.
+    # /dice N starts a new game and sets the losing number (1-6).
     if context.args:
         if len(context.args) != 1 or not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= 6:
-            await msg.reply_text("အသုံးပြုပုံ: /dice 1 မှ 6 အထိ\nဥပမာ: /dice 4")
+            await msg.reply_text("အသုံးပြုပုံ: /dice 1 မှ 6 အထိ သတ်မှတ်ပါ။ ဥပမာ: /dice 4")
             return
         target = int(context.args[0])
         db.execute(
-            "INSERT INTO dice_games(chat_id,target,player1_id,player1_name,player2_id,player2_name,turn_id,active) "
-            "VALUES(?,?,?,?,NULL,NULL,?,1) ON CONFLICT(chat_id) DO UPDATE SET "
+            "INSERT INTO dice_games(chat_id,target,player1_id,player1_name,player2_id,player2_name,turn_id,active,is_closed,round_no) "
+            "VALUES(?,?,?,?,NULL,NULL,?,1,0,1) ON CONFLICT(chat_id) DO UPDATE SET "
             "target=excluded.target,player1_id=excluded.player1_id,player1_name=excluded.player1_name,"
-            "player2_id=NULL,player2_name=NULL,turn_id=excluded.turn_id,active=1",
+            "player2_id=NULL,player2_name=NULL,turn_id=excluded.turn_id,active=1,is_closed=0,round_no=1",
             (chat.id, target, user.id, user.full_name, user.id)
+        )
+        db.execute("DELETE FROM dice_players WHERE chat_id=?", (chat.id,))
+        db.execute(
+            "INSERT INTO dice_players(chat_id,uid,name,joined_order,round_rolled) VALUES(?,?,?,?,0)",
+            (chat.id, user.id, user.full_name, 1)
         )
         db.commit()
         await msg.reply_text(
             f"🎲 Dice Challenge စပြီ!\nသတ်မှတ်နံပါတ်: {target}\n"
-            f"အရင်ဆုံး {user.full_name} လှည့်မယ်။\n"
-            "နောက်တစ်ယောက်က သူ့အလှည့်ရောက်မှ 🎲 ပို့ပါ။"
+            f"{user.full_name} ပါဝင်ပြီးပါပြီ။\n"
+            "ပါဝင်ချင်သူတွေ /dice လို့ပို့ပါ။ ပါဝင်သူအသစ်ဝင်တာပိတ်ရန် /close ကိုသုံးပါ။"
         )
     else:
         row = db.execute(
-            "SELECT target,player1_id,player1_name,player2_id,player2_name,turn_id,active "
-            "FROM dice_games WHERE chat_id=?", (chat.id,)
+            "SELECT target,active,is_closed,round_no FROM dice_games WHERE chat_id=?",
+            (chat.id,)
         ).fetchone()
-        if not row or not row[6]:
-            await msg.reply_text("ဂိမ်းမစရသေးပါ။ /dice 4 လို့စတင်ပါ။")
+        if not row or not row[1]:
+            await msg.reply_text("ဂိမ်းမစရသေးပါ။ /dice 1 မှ 6 အထိ သတ်မှတ်ပြီး စတင်ပါ။")
             return
 
+        target, active, is_closed, round_no = row
+        player = db.execute(
+            "SELECT joined_order,round_rolled FROM dice_players WHERE chat_id=? AND uid=?",
+            (chat.id, user.id)
+        ).fetchone()
+
+        if not player:
+            if is_closed:
+                await msg.reply_text("🔒 ပါဝင်သူအသစ်ဝင်ခွင့် ပိတ်ထားပါပြီ။")
+                return
+            next_order = db.execute(
+                "SELECT COALESCE(MAX(joined_order),0)+1 FROM dice_players WHERE chat_id=?",
+                (chat.id,)
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO dice_players(chat_id,uid,name,joined_order,round_rolled) VALUES(?,?,?,?,0)",
+                (chat.id, user.id, user.full_name, next_order)
+            )
+            db.commit()
+            player = (next_order, 0)
+            await context.bot.send_message(
+                chat_id=chat.id,
+                text=f"👤 {user.full_name} ဂိမ်းထဲဝင်ပါပြီ။"
+            )
+
     row = db.execute(
-        "SELECT target,player1_id,player1_name,player2_id,player2_name,turn_id,active "
-        "FROM dice_games WHERE chat_id=?", (chat.id,)
+        "SELECT target,active,round_no FROM dice_games WHERE chat_id=?",
+        (chat.id,)
     ).fetchone()
-    target, p1_id, p1_name, p2_id, p2_name, turn_id, active = row
-
-    if not active:
-        await msg.reply_text("ဒီဂိမ်းပြီးသွားပါပြီ။ နောက်တစ်ပွဲစရန် /dice 1 မှ /dice 6 ကို သုံးပါ။")
+    if not row or not row[1]:
         return
+    target, active, round_no = row
 
-    if user.id == p1_id:
-        current_name = p1_name
-    elif p2_id is not None and user.id == p2_id:
-        current_name = p2_name
-    elif p2_id is None and user.id != p1_id:
-        p2_id, p2_name = user.id, user.full_name
-        db.execute(
-            "UPDATE dice_games SET player2_id=?,player2_name=?,turn_id=? WHERE chat_id=?",
-            (p2_id, p2_name, p2_id, chat.id)
-        )
-        db.commit()
-        turn_id = p2_id
-        current_name = p2_name
-    else:
-        await msg.reply_text("ဒီပွဲမှာ ပါဝင်နေတဲ့ ကစားသမား ၂ ယောက်ပဲ လှည့်နိုင်ပါတယ်။")
+    player = db.execute(
+        "SELECT round_rolled FROM dice_players WHERE chat_id=? AND uid=?",
+        (chat.id, user.id)
+    ).fetchone()
+    if not player:
         return
-
-    if user.id != turn_id:
-        next_name = p1_name if turn_id == p1_id else (p2_name or "ဒုတိယကစားသမား")
-        await msg.reply_text(f"⏳ အခု {next_name} ရဲ့အလှည့်ပါ။ သူလှည့်ပြီးမှ မင်းလှည့်နိုင်မယ်။")
+    if player[0]:
+        # Already rolled this round: silently wait for the remaining players.
         return
 
     await context.bot.send_chat_action(chat.id, "typing")
@@ -1378,7 +1400,7 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
     value = dice_msg.dice.value
     await context.bot.send_message(
         chat_id=chat.id,
-        text=f"🎲 {current_name} ရလဒ်: {value}\nသတ်မှတ်နံပါတ်: {target}"
+        text=f"🎲 {user.full_name} ရလဒ်: {value}\nသတ်မှတ်နံပါတ်: {target}\nRound: {round_no}"
     )
 
     if value == target:
@@ -1386,7 +1408,7 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.commit()
         await context.bot.send_message(
             chat_id=chat.id,
-            text=f"💥 {current_name} က {target} ကျသွားလို့ ရှုံးပြီ! AI မေးခွန်းဖြေရတော့မယ်။"
+            text=f"💥 {user.full_name} က {target} ကျသွားလို့ ရှုံးပြီ! AI မေးခွန်းဖြေရတော့မယ်။"
         )
         try:
             question = await ask_ai(
@@ -1408,24 +1430,55 @@ async def dice_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         await context.bot.send_message(
             chat_id=chat.id,
-            text=f"🧠 {current_name} အတွက် မေးခွန်း:\n\n{question[:3500]}\n\nဒီ Group ထဲမှာပဲ အဖြေပြန်ပါ။"
+            text=f"🧠 {user.full_name} အတွက် မေးခွန်း:\n\n{question[:3500]}\n\nဒီ Group ထဲမှာပဲ အဖြေပြန်ပါ။"
         )
         return
 
-    next_id = p2_id if user.id == p1_id else p1_id
-    next_name = p2_name if user.id == p1_id else p1_name
-    if next_id is None:
-        # Wait for another group member to join as player two.
-        next_id = 0
-        next_name = "ဒုတိယကစားသမား"
-    db.execute("UPDATE dice_games SET turn_id=? WHERE chat_id=?", (next_id, chat.id))
-    db.commit()
-    await context.bot.send_message(
-        chat_id=chat.id,
-        text=f"😎 {target} မကျဘူး။ အရှုံးမရှိသေးဘူး။\n"
-             f"နောက်အလှည့်: {next_name}\n"
-             "လှည့်ရန် 🎲 ပို့ပါ။"
+    db.execute(
+        "UPDATE dice_players SET round_rolled=1 WHERE chat_id=? AND uid=?",
+        (chat.id, user.id)
     )
+    db.commit()
+
+    remaining = db.execute(
+        "SELECT COUNT(*) FROM dice_players WHERE chat_id=? AND round_rolled=0",
+        (chat.id,)
+    ).fetchone()[0]
+    if remaining == 0:
+        db.execute(
+            "UPDATE dice_players SET round_rolled=0 WHERE chat_id=?",
+            (chat.id,)
+        )
+        db.execute(
+            "UPDATE dice_games SET round_no=round_no+1 WHERE chat_id=?",
+            (chat.id,)
+        )
+        db.commit()
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="🔄 ဒီ Round မှာ အားလုံးလှည့်ပြီးပါပြီ။ နောက် Round စပါပြီ။ အားလုံး /dice နဲ့ ထပ်လှည့်နိုင်ပါပြီ။"
+        )
+
+
+async def close_dice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    chat = update.effective_chat
+    if not is_group(chat):
+        await msg.reply_text("ဒီ command ကို Group ထဲမှာပဲ သုံးနိုင်ပါတယ်။")
+        return
+    row = db.execute(
+        "SELECT active,is_closed FROM dice_games WHERE chat_id=?",
+        (chat.id,)
+    ).fetchone()
+    if not row or not row[0]:
+        await msg.reply_text("လက်ရှိကစားနေတဲ့ Dice ဂိမ်းမရှိသေးပါ။")
+        return
+    if row[1]:
+        await msg.reply_text("🔒 ပါဝင်သူအသစ်ဝင်ခွင့် ပိတ်ပြီးပါပြီ။")
+        return
+    db.execute("UPDATE dice_games SET is_closed=1 WHERE chat_id=?", (chat.id,))
+    db.commit()
+    await msg.reply_text("🔒 ကစားသမားအသစ်ဝင်ခွင့် ပိတ်လိုက်ပါပြီ။ ပါဝင်ပြီးသားသူတွေ ဆက်ကစားနိုင်ပါတယ်။")
 
 
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1645,6 +1698,7 @@ def main():
     app.add_handler(CommandHandler("activity", activity_command))
     app.add_handler(CommandHandler("setgroup", setgroup))
     app.add_handler(CommandHandler("dice", dice_game))
+    app.add_handler(CommandHandler("close", close_dice))
     app.add_handler(CommandHandler("roll", dice_game))
     app.add_handler(CommandHandler("ask", ask))
     app.add_handler(CommandHandler("song", requested_song))
