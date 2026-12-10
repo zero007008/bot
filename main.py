@@ -458,12 +458,36 @@ def update_notion_activity(chat_id, rows):
         raise RuntimeError("NOTION_API_KEY is not configured.")
     counts = {int(uid): int(count) for uid, _name, count in rows}
     total_messages = sum(counts.values())
-    cursor = None
-    total_members = active_members = updated = 0
+
+    # Count all human members in the shared Notion directory (all groups).
+    all_member_ids = set()
+    all_cursor = None
     while True:
-        # Activity report covers every human member in the shared Notion directory,
-        # including members stored under the other group ID.
-        args = {"data_source_id": MEMBERS_DATA_SOURCE_ID, "page_size": 100}
+        all_args = {"data_source_id": MEMBERS_DATA_SOURCE_ID, "page_size": 100}
+        if all_cursor:
+            all_args["start_cursor"] = all_cursor
+        all_result = notion.data_sources.query(**all_args)
+        for page in all_result.get("results", []):
+            props = page.get("properties", {})
+            status_name = (props.get("Status", {}).get("select") or {}).get("name", "Active")
+            if status_name in ("Bot", "Deleted"):
+                continue
+            uid_value = (props.get("Telegram User ID") or {}).get("number")
+            if uid_value is not None:
+                all_member_ids.add(int(uid_value))
+        if not all_result.get("has_more"):
+            break
+        all_cursor = all_result.get("next_cursor")
+
+    # Update Activity % only for members of the current group.
+    cursor = None
+    group_members = active_members = updated = 0
+    while True:
+        args = {
+            "data_source_id": MEMBERS_DATA_SOURCE_ID,
+            "page_size": 100,
+            "filter": {"property": "Group ID", "number": {"equals": int(chat_id)}},
+        }
         if cursor:
             args["start_cursor"] = cursor
         result = notion.data_sources.query(**args)
@@ -476,7 +500,7 @@ def update_notion_activity(chat_id, rows):
             if uid_value is None:
                 continue
             uid = int(uid_value)
-            total_members += 1
+            group_members += 1
             member_messages = counts.get(uid, 0)
             if member_messages:
                 active_members += 1
@@ -486,10 +510,15 @@ def update_notion_activity(chat_id, rows):
         if not result.get("has_more"):
             break
         cursor = result.get("next_cursor")
-    return {"total_members": total_members, "active_members": active_members,
-            "active_rate": round(active_members * 100 / total_members, 2) if total_members else 0.0,
-            "total_messages": total_messages, "updated": updated}
 
+    return {
+        "total_members": len(all_member_ids),
+        "group_members": group_members,
+        "active_members": active_members,
+        "active_rate": round(active_members * 100 / group_members, 2) if group_members else 0.0,
+        "total_messages": total_messages,
+        "updated": updated,
+    }
 
 async def send_activity_report(update, context, day):
     chat = update.effective_chat
@@ -510,9 +539,9 @@ async def send_activity_report(update, context, day):
     top = [f"{i}. {name[:45]} — {count} ({count * 100 / total_messages:.2f}%)"
            for i, (_uid, name, count) in enumerate(rows[:10], 1)] if total_messages else ["ဒီနေ့ message မရှိသေးပါ။"]
     if stats:
-        report = (f"📊 Group Activity · {day}\nMembers: {stats['total_members']}\n"
+        report = (f"📊 Group Activity · {day}\nMembers: {stats['total_members']} (Notion DB total)\n"
                   f"Active members: {stats['active_members']}\n"
-                  f"Active member rate: {stats['active_rate']:.2f}%\n"
+                  f"Active member rate: {stats['active_rate']:.2f}% ({stats['active_members']}/{stats['group_members']} current group)\n"
                   f"Messages: {stats['total_messages']}\n"
                   f"Notion Activity % updated: {stats['updated']}\n\n" + "\n".join(top))
     else:
