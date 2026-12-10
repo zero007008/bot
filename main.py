@@ -391,8 +391,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/help - commands\n/notion <query> - search Notion\n"
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
-        "/members - export Notion member database as Excel\\n"
-        "/syncmembers - refresh member list and sync to Notion\\n"
+        "/members - export Notion member database as Excel\n"
+        "/syncmembers - refresh member list and sync to Notion\n"
         "/all message - mention all group members\n"
         "/mtlogin +phone - connect Telegram account in private chat\n"
         "/mtstatus - check Telegram account connection\n"
@@ -923,6 +923,7 @@ def export_notion_members_excel(group):
     widths = [28, 20, 20, 22, 20, 18, 14, 14, 26, 26, 18]
     for index, width in enumerate(widths, 1):
         sheet.column_dimensions[chr(64 + index)].width = width
+    sheet.auto_filter.ref = f"A1:K{count + 1}"
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue(), count
