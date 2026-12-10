@@ -68,6 +68,7 @@ db.execute("CREATE TABLE IF NOT EXISTS members (chat INTEGER, uid INTEGER, name 
 db.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 db.execute("CREATE TABLE IF NOT EXISTS dice_games (chat_id INTEGER PRIMARY KEY, target INTEGER NOT NULL, player1_id INTEGER NOT NULL, player1_name TEXT NOT NULL, player2_id INTEGER, player2_name TEXT, turn_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
 db.execute("CREATE TABLE IF NOT EXISTS music_sent (run_date TEXT NOT NULL, slot TEXT NOT NULL, song TEXT NOT NULL, PRIMARY KEY(run_date,slot))")
+db.execute("CREATE TABLE IF NOT EXISTS activity_counts (chat INTEGER NOT NULL, uid INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL, message_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat,uid,day))")
 db.commit()
 ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY, notion_version="2025-09-03") if NOTION_KEY else None
@@ -81,6 +82,20 @@ def group_id():
         return int(row[0]) if row else None
     except (ValueError, sqlite3.Error):
         return None
+
+
+def auto_save_enabled():
+    row = db.execute("SELECT value FROM bot_settings WHERE key='auto_save_enabled'").fetchone()
+    return (row[0].lower() == "true") if row else AUTO_SAVE
+
+
+def set_auto_save_enabled(enabled):
+    db.execute(
+        "INSERT INTO bot_settings(key,value) VALUES('auto_save_enabled',?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        ("true" if enabled else "false",),
+    )
+    db.commit()
 
 
 def is_group(chat):
@@ -380,6 +395,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/mtstatus - check Telegram account connection\n"
         "/ask question - ask the AI\n"
         "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\n"
+        "/autosave on|off - silent auto-save\n"
+        "/activity - private activity report for admins\n"
         "/status - status"
     )
 
@@ -418,12 +435,134 @@ async def requested_song(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("သီချင်းကို အခုမရယူနိုင်သေးဘူး။ သီချင်းနာမည် ဒါမှမဟုတ် link ကို ပြန်စမ်းပေးပါ။")
 
 
+def activity_snapshot(chat_id, day):
+    return db.execute(
+        "SELECT uid,name,message_count FROM activity_counts WHERE chat=? AND day=? ORDER BY message_count DESC",
+        (chat_id, day),
+    ).fetchall()
+
+
+def update_notion_activity(chat_id, rows):
+    if not notion:
+        raise RuntimeError("NOTION_API_KEY is not configured.")
+    counts = {int(uid): int(count) for uid, _name, count in rows}
+    total_messages = sum(counts.values())
+    cursor = None
+    total_members = active_members = updated = 0
+    while True:
+        args = {"data_source_id": MEMBERS_DATA_SOURCE_ID, "page_size": 100,
+                "filter": {"property": "Group ID", "number": {"equals": int(chat_id)}}}
+        if cursor:
+            args["start_cursor"] = cursor
+        result = notion.data_sources.query(**args)
+        for page in result.get("results", []):
+            props = page.get("properties", {})
+            status_name = (props.get("Status", {}).get("select") or {}).get("name", "Active")
+            if status_name in ("Bot", "Deleted"):
+                continue
+            uid_value = (props.get("Telegram User ID") or {}).get("number")
+            if uid_value is None:
+                continue
+            uid = int(uid_value)
+            total_members += 1
+            member_messages = counts.get(uid, 0)
+            if member_messages:
+                active_members += 1
+            share = round(member_messages * 100 / total_messages, 2) if total_messages else 0.0
+            notion.pages.update(page_id=page["id"], properties={"Activity %": {"number": share}})
+            updated += 1
+        if not result.get("has_more"):
+            break
+        cursor = result.get("next_cursor")
+    return {"total_members": total_members, "active_members": active_members,
+            "active_rate": round(active_members * 100 / total_members, 2) if total_members else 0.0,
+            "total_messages": total_messages, "updated": updated}
+
+
+async def send_activity_report(update, context, day):
+    chat = update.effective_chat
+    target = group_id() or (chat.id if is_group(chat) else None)
+    if not target:
+        if not is_group(chat):
+            await update.effective_message.reply_text("Target Group မသတ်မှတ်ရသေးပါ။ Group ထဲမှာ /setgroup အရင်လုပ်ပါ။")
+        return
+    rows = await asyncio.to_thread(activity_snapshot, target, day)
+    stats, error = None, None
+    try:
+        stats = await asyncio.to_thread(update_notion_activity, target, rows)
+    except Exception as exc:
+        log.exception("Notion activity percentage update failed")
+        error = type(exc).__name__
+    total_messages = sum(int(row[2]) for row in rows)
+    active_senders = sum(1 for row in rows if int(row[2]) > 0)
+    top = [f"{i}. {name[:45]} — {count} ({count * 100 / total_messages:.2f}%)"
+           for i, (_uid, name, count) in enumerate(rows[:10], 1)] if total_messages else ["ဒီနေ့ message မရှိသေးပါ။"]
+    if stats:
+        report = (f"📊 Group Activity · {day}\nMembers: {stats['total_members']}\n"
+                  f"Active members: {stats['active_members']}\n"
+                  f"Active member rate: {stats['active_rate']:.2f}%\n"
+                  f"Messages: {stats['total_messages']}\n"
+                  f"Notion Activity % updated: {stats['updated']}\n\n" + "\n".join(top))
+    else:
+        report = (f"📊 Group Activity · {day}\nActive senders: {active_senders}\n"
+                  f"Messages: {total_messages}\nNotion update failed: {error}\n\n" + "\n".join(top))
+    admin_ids = set(ADMINS)
+    try:
+        admin_ids.update(x.user.id for x in await context.bot.get_chat_administrators(target))
+    except Exception:
+        log.exception("Could not read group admins")
+    if update.effective_user and await admin_only(update, context):
+        admin_ids.add(update.effective_user.id)
+    sent = 0
+    for admin_id in admin_ids:
+        try:
+            await context.bot.send_message(chat_id=admin_id, text=report[:4000])
+            sent += 1
+        except Exception as exc:
+            log.info("Private activity report skipped (%s)", type(exc).__name__)
+    if not is_group(chat):
+        await update.effective_message.reply_text(
+            f"Activity report ကို Admin {sent} ယောက်ဆီ Private ပို့ပြီးပါပြီ။" if sent
+            else "Admin များ Bot ကို /start လုပ်ထားမှ Private report ရောက်ပါမယ်။"
+        )
+
+
+async def auto_save_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        return
+    if not context.args or context.args[0].lower() not in ("on", "off"):
+        if not is_group(update.effective_chat):
+            await update.effective_message.reply_text("အသုံးပြုပုံ: /autosave on သို့မဟုတ် /autosave off")
+        return
+    enabled = context.args[0].lower() == "on"
+    if enabled and (not notion or not MEMBERS_DATA_SOURCE_ID):
+        if not is_group(update.effective_chat):
+            await update.effective_message.reply_text("Notion API သို့မဟုတ် Members Data Source မချိတ်ထားပါ။")
+        return
+    set_auto_save_enabled(enabled)
+    message = ("Auto-save ဖွင့်ပြီးပါပြီ။ Message များကို Notion သိမ်းပြီး Activity % တွက်ပါမယ်။"
+               if enabled else "Auto-save ပိတ်ပြီးပါပြီ။")
+    if is_group(update.effective_chat):
+        try:
+            await context.bot.send_message(chat_id=update.effective_user.id, text=message)
+        except Exception:
+            log.info("Private auto-save confirmation unavailable; group stays silent.")
+        return
+    await update.effective_message.reply_text(message)
+
+
+async def activity_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update, context):
+        return
+    await send_activity_report(update, context, datetime.now(MUSIC_TIMEZONE).date().isoformat())
+
+
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "Bot: online\nNotion token: " + ("set" if notion else "missing") +
         "\nNotion destination: " + ("set" if DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID else "missing") +
         "\nGroup ID: " + (GROUP_ID or "auto/current group") +
-        "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(AUTO_SAVE) +
+        "\nAuto reaction: " + str(AUTO_REACT) + "\nAuto-save: " + str(auto_save_enabled()) +
         "\nAI: " + ("ready" if AI_API_KEY else "API key missing") + "\nAI model: " + AI_MODEL +
         "\nDaily music: " + ("enabled" if ANNE_API else "ANNE_API missing") +
         "\nMusic schedule: 08:00, 13:00, 19:00 (Asia/Yangon)"
@@ -1334,7 +1473,14 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.set_message_reaction(chat.id, msg.message_id, [ReactionTypeEmoji(EMOJI)])
         except Exception as exc:
             log.debug("Reaction unavailable: %s", exc)
-    if AUTO_SAVE and notion and (DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID) and not (msg.text or "").startswith("/"):
+    if auto_save_enabled() and notion and (DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID) and not (msg.text or "").startswith("/"):
+        day = datetime.now(MUSIC_TIMEZONE).date().isoformat()
+        db.execute(
+            "INSERT INTO activity_counts(chat,uid,day,name,message_count) VALUES(?,?,?,?,1) "
+            "ON CONFLICT(chat,uid,day) DO UPDATE SET name=excluded.name,message_count=activity_counts.message_count+1",
+            (chat.id, user.id, day, user.full_name or user.username or "အမည်မသိ Member"),
+        )
+        db.commit()
         body = "Group: " + str(chat.title or chat.id) + "\nSender: " + user.full_name + "\nDate: " + msg.date.isoformat() + "\n\n" + message_text(msg)
         try:
             await asyncio.to_thread(create_notion_page, "Group message - " + user.full_name + " - " + str(msg.message_id), body)
@@ -1347,6 +1493,8 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("autosave", auto_save_command))
+    app.add_handler(CommandHandler("activity", activity_command))
     app.add_handler(CommandHandler("setgroup", setgroup))
     app.add_handler(CommandHandler("dice", dice_game))
     app.add_handler(CommandHandler("roll", dice_game))
