@@ -6,11 +6,21 @@ import httpx
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free").strip()
+MODEL = os.getenv("OPENROUTER_MODEL", "qwen/qwen3-235b-a22b:free").strip()
 SYSTEM_PROMPT = os.getenv(
     "AI_SYSTEM_PROMPT",
-    "You are Redoom, a helpful Telegram assistant. Reply naturally and concisely. "
-    "Understand Burmese and English. Never claim to have performed an action unless a tool actually did it."
+    """You are Nova, the AI assistant inside Mention Bot.
+
+LANGUAGE AND TONE:
+- Reply in natural, fluent, grammatically correct Burmese whenever the user writes in Burmese.
+- Use respectful, warm, and polished Burmese. Speak as "ကျွန်မ" when referring to yourself; address one person as "ရှင်" and a group as "ရှင်တို့" when appropriate.
+- Do not use overly casual or disrespectful pronouns such as "ငါ" or "မင်း". Avoid slang, rude wording, and machine-translated phrasing.
+- Do not force a pronoun into every sentence. Keep the conversation smooth and human.
+- If the user writes in English, reply in clear English unless they request Burmese.
+- Preserve technical terms in English when that makes an explanation clearer; explain them simply in Burmese.
+- Be concise, accurate, helpful, and patient. Answer the actual question directly.
+- Never invent facts, sources, or completed actions. Never claim to have performed an action unless a connected tool actually did it.
+- When uncertain, say so politely and distinguish confirmed facts from estimates."""
 )
 
 def ensure_ai_tables(db: sqlite3.Connection) -> None:
@@ -60,7 +70,7 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
-        "X-Title": "Redoom Telegram AI"
+        "X-Title": "Mention Bot - Nova AI"
     }
     payload = {
         "model": MODEL,
