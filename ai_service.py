@@ -190,8 +190,28 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
             )
         data = response.json()
 
-    answer = data["choices"][0]["message"].get("content")
+    choices = data.get("choices") or []
+    choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+    message = choice.get("message") or {}
+    answer = message.get("content") if isinstance(message, dict) else None
     if answer is None:
+        # Log response metadata only: never log the user's prompt, API key,
+        # hidden reasoning, or full provider response.
+        import logging
+        logging.getLogger("mention-bot.ai").error(
+            "OpenRouter returned null content: model=%s response_model=%s "
+            "request_id=%s finish_reason=%s choice_keys=%s message_keys=%s "
+            "has_refusal=%s has_reasoning=%s usage=%s",
+            MODEL,
+            data.get("model"),
+            response.headers.get("x-request-id"),
+            choice.get("finish_reason"),
+            sorted(choice.keys()) if isinstance(choice, dict) else [],
+            sorted(message.keys()) if isinstance(message, dict) else [],
+            bool(message.get("refusal")) if isinstance(message, dict) else False,
+            bool(message.get("reasoning") or message.get("reasoning_details")) if isinstance(message, dict) else False,
+            data.get("usage"),
+        )
         raise RuntimeError("The AI provider returned null content.")
     if isinstance(answer, list):
         answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
