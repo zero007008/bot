@@ -80,7 +80,20 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
     }
     async with httpx.AsyncClient(timeout=60.0) as client:
         response = await client.post(API_URL, headers=headers, json=payload)
-        response.raise_for_status()
+        if response.is_error:
+            # Keep the provider's diagnostic in Railway logs, but do not expose
+            # raw upstream details to Telegram users.
+            import logging
+            logging.getLogger("mention-bot.ai").error(
+                "OpenRouter request failed: status=%s model=%s body=%s",
+                response.status_code,
+                MODEL,
+                response.text[:1200],
+            )
+            raise RuntimeError(
+                f"OpenRouter request failed (HTTP {response.status_code}). "
+                "See Railway deploy logs for the provider's exact error."
+            )
         data = response.json()
 
     answer = data["choices"][0]["message"].get("content")
