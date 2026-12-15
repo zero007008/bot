@@ -1740,10 +1740,10 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await context.bot.send_chat_action(chat.id, "typing")
         answer = await ask_ai(db, chat.id, prompt)
-        await msg.reply_text(answer[:4000])
+        await context.bot.send_message(chat_id=chat.id, text=answer[:4000])
     except Exception as exc:
         log.exception("AI message failed")
-        await msg.reply_text("AI error: " + str(exc)[:300])
+        await context.bot.send_message(chat_id=chat.id, text="AI error: " + str(exc)[:300])
 
 
 async def new_group_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1757,6 +1757,21 @@ async def new_group_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
         save_member(chat, msg.from_user)
     for member in (msg.new_chat_members or []):
         save_member(chat, member)
+
+
+async def _refresh_notion_activity_background(chat_id: int, day: str):
+    try:
+        rows = await asyncio.to_thread(activity_snapshot, chat_id, day)
+        await asyncio.to_thread(update_notion_activity, chat_id, rows)
+    except Exception:
+        log.exception("Automatic Notion Activity % refresh failed")
+
+
+async def _save_group_message_background(title: str, body: str):
+    try:
+        await asyncio.to_thread(create_notion_page, title, body)
+    except Exception:
+        log.exception("Automatic Notion message save failed")
 
 
 async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1790,11 +1805,11 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     now_ts = datetime.now(timezone.utc).timestamp()
     if now_ts - last_activity_refresh.get(chat.id, 0) >= 60:
         last_activity_refresh[chat.id] = now_ts
-        try:
-            rows = await asyncio.to_thread(activity_snapshot, chat.id, day)
-            await asyncio.to_thread(update_notion_activity, chat.id, rows)
-        except Exception:
-            log.exception("Automatic Notion Activity % refresh failed")
+        context.application.create_task(
+            _refresh_notion_activity_background(chat.id, day),
+            update=update,
+            name="notion-activity-refresh",
+        )
 
     # Save the message itself only when a general Notion destination is configured.
     if DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID:
@@ -1804,14 +1819,14 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
             + "\\nDate: " + msg.date.isoformat()
             + "\\n\\n" + message_text(msg)
         )
-        try:
-            await asyncio.to_thread(
-                create_notion_page,
+        context.application.create_task(
+            _save_group_message_background(
                 "Group message - " + user.full_name + " - " + str(msg.message_id),
                 body,
-            )
-        except Exception:
-            log.exception("Automatic Notion message save failed")
+            ),
+            update=update,
+            name="notion-group-message-save",
+        )
 
 
 def main():
