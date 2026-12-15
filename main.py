@@ -45,7 +45,7 @@ def music_env_list(name, fallback):
 
 
 _DEFAULT_ENGLISH_SONGS = [
-    "Kesariya - Arijit Singh", "Perfect - Ed Sheeran", "Until I Found You - Stephen Sanchez",
+    "Perfect - Ed Sheeran", "Until I Found You - Stephen Sanchez",
     "Night Changes - One Direction", "A Thousand Years - Christina Perri",
     "See You Again - Wiz Khalifa ft. Charlie Puth", "Photograph - Ed Sheeran",
     "Love Story - Taylor Swift", "Someone You Loved - Lewis Capaldi",
@@ -53,7 +53,7 @@ _DEFAULT_ENGLISH_SONGS = [
     "Dandelions - Ruth B.", "Golden Hour - JVKE", "Die With A Smile - Lady Gaga Bruno Mars",
     "Shape of You - Ed Sheeran", "Memories - Maroon 5",
     "Lovely - Billie Eilish Khalid", "Attention - Charlie Puth",
-    "Until I Found You - Stephen Sanchez", "Heat Waves - Glass Animals",
+    "Heat Waves - Glass Animals",
     "As It Was - Harry Styles", "Flowers - Miley Cyrus", "Anti-Hero - Taylor Swift",
     "Daylight - David Kushner", "Cruel Summer - Taylor Swift",
 ]
@@ -121,7 +121,7 @@ MUSIC_CATEGORIES = {
 
 
 def normalize_music_song(song):
-    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", str(song), flags=re.UNICODE)).strip().casefold()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+, " ", str(song), flags=re.UNICODE)).strip().casefold()
 
 
 def choose_unsent_music():
