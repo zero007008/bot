@@ -8,7 +8,7 @@ import httpx
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "qwen/qwen3-235b-a22b:free").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemma-4-26b-a4b-it:free").strip()
 
 # Backward-compatible names imported by main.py.
 MODEL = OPENROUTER_MODEL
@@ -183,12 +183,27 @@ async def _ask_openrouter(messages: List[Dict[str, str]]) -> str:
     if not OPENROUTER_API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not configured on the server.")
     headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json", "X-Title": "Mention Bot - Nova AI"}
-    payload = {"model": OPENROUTER_MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 900}
+    # The openrouter/free router previously selected a reasoning model that
+    # spent the entire output budget thinking and returned content=null.
+    # Pin that router alias to a free instruction model with thinking disabled.
+    request_model = (
+        "google/gemma-4-26b-a4b-it:free"
+        if OPENROUTER_MODEL in {"openrouter/free", ""}
+        else OPENROUTER_MODEL
+    )
+    payload = {
+        "model": request_model,
+        "messages": messages,
+        "temperature": 0.7,
+        "max_tokens": 1800,
+    }
+    if request_model == "google/gemma-4-26b-a4b-it:free":
+        payload["reasoning"] = {"effort": "none"}
     started = time.perf_counter()
     async with httpx.AsyncClient(timeout=httpx.Timeout(28.0, connect=7.0)) as client:
         response = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
     logger = logging.getLogger("mention-bot.ai")
-    logger.info("OpenRouter request completed in %.2fs (HTTP %s)", time.perf_counter() - started, response.status_code)
+    logger.info("OpenRouter request completed in %.2fs (HTTP %s, model=%s)", time.perf_counter() - started, response.status_code, request_model)
     if response.is_error:
         logger.error("OpenRouter request failed: status=%s model=%s body=%s", response.status_code, OPENROUTER_MODEL, response.text[:800])
         raise RuntimeError(f"OpenRouter request failed (HTTP {response.status_code}).")
@@ -200,7 +215,20 @@ async def _ask_openrouter(messages: List[Dict[str, str]]) -> str:
     if not answer:
         answer = _extract_text(choice.get("text"))
     if not answer:
-        logger.error("OpenRouter returned no text: model=%s finish_reason=%s choice_keys=%s message_keys=%s", OPENROUTER_MODEL, choice.get("finish_reason"), sorted(choice.keys()) if isinstance(choice, dict) else [], sorted(message.keys()) if isinstance(message, dict) else [])
+        usage = data.get("usage") or {}
+        completion_details = usage.get("completion_tokens_details") or {}
+        logger.error(
+            "OpenRouter returned no visible text: model=%s finish_reason=%s "
+            "reasoning_tokens=%s completion_tokens=%s choice_keys=%s message_keys=%s",
+            request_model,
+            choice.get("finish_reason"),
+            completion_details.get("reasoning_tokens"),
+            usage.get("completion_tokens"),
+            sorted(choice.keys()) if isinstance(choice, dict) else [],
+            sorted(message.keys()) if isinstance(message, dict) else [],
+        )
+        if choice.get("finish_reason") == "length":
+            raise RuntimeError("The AI model used its output limit before writing a reply. Please retry.")
         raise RuntimeError("The AI provider returned an empty response.")
     return answer
 
@@ -230,7 +258,18 @@ async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
         if not answer:
             answer = _extract_text(choice.get("text"))
     if not answer:
-        logger.warning("Cloudflare Workers AI returned no text: model=%s result_keys=%s", CLOUDFLARE_MODEL, sorted(result.keys()) if isinstance(result, dict) else [])
+        choices = result.get("choices") or [] if isinstance(result, dict) else []
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        usage = result.get("usage") or {} if isinstance(result, dict) else {}
+        details = usage.get("completion_tokens_details") or {}
+        logger.warning(
+            "Cloudflare Workers AI returned no visible text: model=%s finish_reason=%s "
+            "reasoning_tokens=%s result_keys=%s",
+            CLOUDFLARE_MODEL,
+            choice.get("finish_reason"),
+            details.get("reasoning_tokens"),
+            sorted(result.keys()) if isinstance(result, dict) else [],
+        )
         raise RuntimeError("Cloudflare Workers AI returned an empty response.")
     return answer
 
