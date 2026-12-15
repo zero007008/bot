@@ -644,18 +644,25 @@ async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
     data = response.json()
 
     result = data.get("result") or {}
-    answer = result.get("response") if isinstance(result, dict) else None
-    if answer is None and isinstance(result, dict):
-        choices = result.get("choices") or []
+    if not isinstance(result, dict):
+        result = {}
+
+    # Workers AI may return either its native {result: {response: ...}}
+    # shape or an OpenAI-compatible top-level {choices: ...} shape.
+    answer = result.get("response") or data.get("response")
+    if not isinstance(answer, str) or not answer.strip():
+        choices = result.get("choices") or data.get("choices") or []
         choice = choices[0] if choices and isinstance(choices[0], dict) else {}
         message = choice.get("message") or {}
         answer = message.get("content") if isinstance(message, dict) else None
+
     if not isinstance(answer, str) or not answer.strip():
         import logging
         logging.getLogger("mention-bot.ai").error(
-            "Cloudflare Workers AI returned no text: model=%s result_keys=%s",
+            "Cloudflare Workers AI returned no text: model=%s top_level_keys=%s result_keys=%s",
             CLOUDFLARE_MODEL,
-            sorted(result.keys()) if isinstance(result, dict) else [],
+            sorted(data.keys()) if isinstance(data, dict) else [],
+            sorted(result.keys()),
         )
         raise RuntimeError("Cloudflare Workers AI returned an empty or unsupported response.")
     return answer.strip()
