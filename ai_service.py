@@ -178,26 +178,37 @@ async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
         raise RuntimeError(f"Cloudflare Workers AI request failed (HTTP {response.status_code}).")
     data = response.json()
     result = data.get("result") or {}
+    # Cloudflare's native REST response normally wraps model output in
+    # result; OpenAI-compatible model responses may expose choices at the
+    # top level. Accept both shapes without assuming one response schema.
     answer = _extract_text(result.get("response")) if isinstance(result, dict) else ""
-    if not answer and isinstance(result, dict):
+    if not answer and isinstance(data, dict):
+        answer = _extract_text(data.get("response"))
+    choices = []
+    if isinstance(result, dict):
         choices = result.get("choices") or []
+    if not choices and isinstance(data, dict):
+        choices = data.get("choices") or []
+    if not answer:
         choice = choices[0] if choices and isinstance(choices[0], dict) else {}
         message = choice.get("message") or {}
         answer = _extract_text(message.get("content")) if isinstance(message, dict) else ""
         if not answer:
             answer = _extract_text(choice.get("text"))
     if not answer:
-        choices = result.get("choices") or [] if isinstance(result, dict) else []
         choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-        usage = result.get("usage") or {} if isinstance(result, dict) else {}
+        usage = (result.get("usage") or {}) if isinstance(result, dict) else {}
+        if not usage and isinstance(data, dict):
+            usage = data.get("usage") or {}
         details = usage.get("completion_tokens_details") or {}
         logger.warning(
             "Cloudflare Workers AI returned no visible text: model=%s finish_reason=%s "
-            "reasoning_tokens=%s result_keys=%s",
+            "reasoning_tokens=%s result_keys=%s top_level_keys=%s",
             CLOUDFLARE_MODEL,
             choice.get("finish_reason"),
             details.get("reasoning_tokens"),
             sorted(result.keys()) if isinstance(result, dict) else [],
+            sorted(data.keys()) if isinstance(data, dict) else [],
         )
         raise RuntimeError("Cloudflare Workers AI returned an empty response.")
     return answer
@@ -212,31 +223,11 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
     messages.extend(_history(db, chat_id))
     messages.append({"role": "user", "content": prompt[:12000]})
 
-    answer = None
     provider = AI_PROVIDER if AI_PROVIDER in {"cloudflare", "openrouter"} else "cloudflare"
-
+    # Providers are explicit: when Cloudflare is selected, do not silently
+    # consume OpenRouter quota or mask a Cloudflare configuration failure.
     if provider == "cloudflare":
-        if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
-            try:
-                answer = await _ask_cloudflare(messages)
-            except Exception as exc:
-                import logging
-                logging.getLogger("mention-bot.ai").warning(
-                    "Cloudflare Workers AI failed; trying OpenRouter fallback: %s",
-                    str(exc)[:500],
-                )
-        else:
-            import logging
-            logging.getLogger("mention-bot.ai").warning(
-                "Cloudflare credentials are missing; trying OpenRouter fallback."
-            )
-
-        if answer is None:
-            if not OPENROUTER_API_KEY:
-                raise RuntimeError(
-                    "Cloudflare Workers AI is unavailable and OPENROUTER_API_KEY fallback is not configured."
-                )
-            answer = await _ask_openrouter(messages)
+        answer = await _ask_cloudflare(messages)
     else:
         answer = await _ask_openrouter(messages)
 
