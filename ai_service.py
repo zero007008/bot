@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import logging
+import time
 from typing import List, Dict
 
 import httpx
@@ -557,8 +559,10 @@ async def _ask_openrouter(messages: List[Dict[str, str]]) -> str:
         "max_tokens": 1200,
     }
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    started = time.perf_counter()
+    async with httpx.AsyncClient(timeout=35.0) as client:
         response = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
+    logging.getLogger("mention-bot.ai").info("OpenRouter request completed in %.2fs (HTTP %s)", time.perf_counter() - started, response.status_code)
         if response.is_error:
             import logging
             logging.getLogger("mention-bot.ai").error(
@@ -624,8 +628,10 @@ async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
         "max_tokens": 1200,
     }
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    started = time.perf_counter()
+    async with httpx.AsyncClient(timeout=18.0) as client:
         response = await client.post(endpoint, headers=headers, json=payload)
+    logging.getLogger("mention-bot.ai").info("Cloudflare Workers AI request completed in %.2fs (HTTP %s)", time.perf_counter() - started, response.status_code)
         if response.is_error:
             import logging
             logging.getLogger("mention-bot.ai").error(
