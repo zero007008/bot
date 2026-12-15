@@ -39,7 +39,12 @@ TITLE_PROPERTY = os.getenv("NOTION_TITLE_PROPERTY", "Name").strip()
 GROUP_ID = os.getenv("GROUP_CHAT_ID", "").strip()
 MEMBERS_DATA_SOURCE_ID = os.getenv("NOTION_MEMBERS_DATA_SOURCE_ID", "42f746cf-b542-817b-82ea-000b0fa54c9d").strip()
 ANNE_API = os.getenv("ANNE_API", os.getenv("anne_api", "")).strip()
-MUSIC_SONGS = [x.strip() for x in os.getenv("MUSIC_SONGS", "").split(";") if x.strip()] or [
+def music_env_list(name, fallback):
+    value = os.getenv(name, "").strip()
+    return [item.strip() for item in value.split(";") if item.strip()] if value else fallback
+
+
+_DEFAULT_ENGLISH_SONGS = [
     "Kesariya - Arijit Singh", "Perfect - Ed Sheeran", "Until I Found You - Stephen Sanchez",
     "Night Changes - One Direction", "A Thousand Years - Christina Perri",
     "See You Again - Wiz Khalifa ft. Charlie Puth", "Photograph - Ed Sheeran",
@@ -48,7 +53,95 @@ MUSIC_SONGS = [x.strip() for x in os.getenv("MUSIC_SONGS", "").split(";") if x.s
     "Dandelions - Ruth B.", "Golden Hour - JVKE", "Die With A Smile - Lady Gaga Bruno Mars",
     "Shape of You - Ed Sheeran", "Memories - Maroon 5",
     "Lovely - Billie Eilish Khalid", "Attention - Charlie Puth",
+    "Until I Found You - Stephen Sanchez", "Heat Waves - Glass Animals",
+    "As It Was - Harry Styles", "Flowers - Miley Cyrus", "Anti-Hero - Taylor Swift",
+    "Daylight - David Kushner", "Cruel Summer - Taylor Swift",
 ]
+_DEFAULT_MYANMAR_SONGS = [
+    "ကြယ်တွေဆီခရီး - G Fatt",
+    "အစားထိုး - Bunny Phyoe",
+    "Yangon To Hpa-An ဘားအံသူ - Aung Myint Myat",
+    "Di Htet Po Pyi Ma Tat Naing Buu - Sai Htee Saing",
+    "တရွာသားအချစ် - Hlwan Paing ft. Lil Chan",
+    "We Go Apart - X-Boxin",
+    "Life Of Dream - Bunny Phyoe",
+    "When You Miss - Bunny Phyoe",
+    "Vacation - Y Mask",
+    "Pssht! - Wine Su Khine Thein",
+    "More Myet Myet Ver. - Bunny Phyoe",
+    "My Home - Bunny Phyoe",
+    "Worlds Continue - Bunny Phyoe",
+    "Good Luck - Htet Yan",
+    "Kambharaasaatsaat - Bunny Phyoe",
+    "Badboy - X-Boxin",
+    "အဲ့ဒီ့လောက်တောင်ချစ်ရသည် - Zaw Paing & May Kha Lar",
+    "တဒင်္ဂ - Bunny Phyoe",
+    "The Bridegroom - Zwe Htet",
+    "Lost - Htet Yan",
+]
+_DEFAULT_TRENDING_SONGS = [
+    "Last Christmas - Wham!",
+    "All I Want for Christmas Is You - Mariah Carey",
+    "Rockin' Around the Christmas Tree - Brenda Lee",
+    "Jingle Bell Rock - Bobby Helms",
+    "Santa Tell Me - Ariana Grande",
+    "Stop The Wedding! - Ashe",
+    "Snowman - Sia",
+    "Underneath the Tree - Kelly Clarkson",
+    "BbY WOW - KAROL G ft. Judeline & rusowsky",
+    "Flower In A Hurricane - Justice ft. Tame Impala, SZA & King Gizzard & The Lizard Wizard",
+    "Let It Snow! Let It Snow! Let It Snow! - Dean Martin",
+    "It's the Most Wonderful Time of the Year - Andy Williams",
+    "Sleigh Ride - The Ronettes",
+    "It's Beginning to Look a Lot Like Christmas - Michael Buble",
+    "Babydoll - Jamie Miller",
+    "Housewife - Tate McRae",
+    "back to friends - sombr",
+    "Mistletoe - Justin Bieber",
+    "the cure - Olivia Rodrigo",
+    "Man I Need - Olivia Dean",
+    "Dai Dai - Shakira & Burna Boy",
+    "VOGUE - Don Toliver ft. Tame Impala & FKA twigs",
+    "Ain't In LA - ADELA",
+    "Nicole Kidman - ADELA",
+    "Suzuki - Fuerza Regida",
+    "Earrings - Malcolm Todd",
+    "End of Beginning - Djo",
+    "Iris - The Goo Goo Dolls",
+    "Beauty and a Beat - Justin Bieber ft. Nicki Minaj",
+    "Die With A Smile - Lady Gaga & Bruno Mars",
+]
+# Keep the legacy MUSIC_SONGS variable working as an English-list override.
+_legacy_music_songs = music_env_list("MUSIC_SONGS", [])
+MUSIC_CATEGORIES = {
+    "မြန်မာ": music_env_list("MUSIC_MYANMAR_SONGS", _DEFAULT_MYANMAR_SONGS),
+    "English": music_env_list("MUSIC_ENGLISH_SONGS", _legacy_music_songs or _DEFAULT_ENGLISH_SONGS),
+    "Trending": music_env_list("MUSIC_TRENDING_SONGS", _DEFAULT_TRENDING_SONGS),
+}
+
+
+def normalize_music_song(song):
+    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", str(song), flags=re.UNICODE)).strip().casefold()
+
+
+def choose_unsent_music():
+    sent_songs = {
+        normalize_music_song(row[0])
+        for row in db.execute("SELECT DISTINCT song FROM music_sent").fetchall()
+    }
+    category_counts = {
+        category: sum(1 for song in songs if normalize_music_song(song) in sent_songs)
+        for category, songs in MUSIC_CATEGORIES.items()
+    }
+    # Keep the three categories balanced, then choose randomly within the next available one.
+    for category in sorted(MUSIC_CATEGORIES, key=lambda name: category_counts[name]):
+        available = [
+            song for song in MUSIC_CATEGORIES[category]
+            if normalize_music_song(song) not in sent_songs
+        ]
+        if available:
+            return category, random.choice(available)
+    return None, None
 MUSIC_TIMEZONE = ZoneInfo("Asia/Yangon")
 MUSIC_HOURS = (8, 13, 19)
 ADMINS = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip().lstrip("-").isdigit()}
@@ -326,17 +419,19 @@ async def send_scheduled_song(app, run_at):
     if db.execute("SELECT 1 FROM music_sent WHERE run_date=? AND slot=?", (run_date, slot)).fetchone():
         return
 
-    sent_today = {row[0] for row in db.execute("SELECT song FROM music_sent WHERE run_date=?", (run_date,)).fetchall()}
-    available_songs = [item for item in MUSIC_SONGS if item not in sent_today] or MUSIC_SONGS
-    song = random.choice(available_songs)
+    category, song = choose_unsent_music()
+    if not song:
+        log.warning("Daily music stopped: every configured Myanmar, English and Trending track has already been sent. Add fresh tracks with MUSIC_MYANMAR_SONGS, MUSIC_ENGLISH_SONGS or MUSIC_TRENDING_SONGS.")
+        return
+
     try:
-        await send_music_track(app.bot, target, song, slot)
+        await send_music_track(app.bot, target, song, category + " · " + slot)
         db.execute(
             "INSERT OR IGNORE INTO music_sent(run_date,slot,song) VALUES(?,?,?)",
             (run_date, slot, song),
         )
         db.commit()
-        log.info("Daily music sent: %s (%s %s)", song, run_date, slot)
+        log.info("Daily music sent: [%s] %s (%s %s)", category, song, run_date, slot)
     except Exception:
         log.exception("Daily music delivery failed for slot %s", slot)
 
