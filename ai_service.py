@@ -563,19 +563,18 @@ async def _ask_openrouter(messages: List[Dict[str, str]]) -> str:
     async with httpx.AsyncClient(timeout=35.0) as client:
         response = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
     logging.getLogger("mention-bot.ai").info("OpenRouter request completed in %.2fs (HTTP %s)", time.perf_counter() - started, response.status_code)
-        if response.is_error:
-            import logging
-            logging.getLogger("mention-bot.ai").error(
-                "OpenRouter request failed: status=%s model=%s body=%s",
-                response.status_code,
-                OPENROUTER_MODEL,
-                response.text[:1200],
-            )
-            raise RuntimeError(
-                f"OpenRouter request failed (HTTP {response.status_code}). "
-                "See Railway deploy logs for the provider's exact error."
-            )
-        data = response.json()
+    if response.is_error:
+        logging.getLogger("mention-bot.ai").error(
+            "OpenRouter request failed: status=%s model=%s body=%s",
+            response.status_code,
+            OPENROUTER_MODEL,
+            response.text[:1200],
+        )
+        raise RuntimeError(
+            f"OpenRouter request failed (HTTP {response.status_code}). "
+            "See Railway deploy logs for the provider's exact error."
+        )
+    data = response.json()
 
     choices = data.get("choices") or []
     choice = choices[0] if choices and isinstance(choices[0], dict) else {}
@@ -632,18 +631,17 @@ async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
     async with httpx.AsyncClient(timeout=18.0) as client:
         response = await client.post(endpoint, headers=headers, json=payload)
     logging.getLogger("mention-bot.ai").info("Cloudflare Workers AI request completed in %.2fs (HTTP %s)", time.perf_counter() - started, response.status_code)
-        if response.is_error:
-            import logging
-            logging.getLogger("mention-bot.ai").error(
-                "Cloudflare Workers AI request failed: status=%s model=%s body=%s",
-                response.status_code,
-                CLOUDFLARE_MODEL,
-                response.text[:1200],
-            )
-            raise RuntimeError(
-                f"Cloudflare Workers AI request failed (HTTP {response.status_code})."
-            )
-        data = response.json()
+    if response.is_error:
+        logging.getLogger("mention-bot.ai").error(
+            "Cloudflare Workers AI request failed: status=%s model=%s body=%s",
+            response.status_code,
+            CLOUDFLARE_MODEL,
+            response.text[:1200],
+        )
+        raise RuntimeError(
+            f"Cloudflare Workers AI request failed (HTTP {response.status_code})."
+        )
+    data = response.json()
 
     result = data.get("result") or {}
     answer = result.get("response") if isinstance(result, dict) else None
