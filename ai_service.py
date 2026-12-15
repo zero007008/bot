@@ -4,9 +4,17 @@ from typing import List, Dict
 
 import httpx
 
-API_URL = "https://openrouter.ai/api/v1/chat/completions"
-API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-MODEL = os.getenv("OPENROUTER_MODEL", "qwen/qwen3-235b-a22b:free").strip()
+OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "qwen/qwen3-235b-a22b:free").strip()
+
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_MODEL = os.getenv(
+    "CLOUDFLARE_AI_MODEL",
+    "@cf/google/gemma-4-26b-a4b-it",
+).strip()
+AI_PROVIDER = os.getenv("AI_PROVIDER", "cloudflare").strip().lower()
 
 SYSTEM_PROMPT = os.getenv(
     "AI_SYSTEM_PROMPT",
@@ -529,39 +537,30 @@ def _save(db: sqlite3.Connection, chat_id: int, role: str, content: str) -> None
     db.commit()
 
 
-async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
-    if not API_KEY:
+async def _ask_openrouter(messages: List[Dict[str, str]]) -> str:
+    if not OPENROUTER_API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not configured on the server.")
-    prompt = (prompt or "").strip()
-    if not prompt:
-        raise ValueError("Please send a question.")
-
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    messages.extend(_history(db, chat_id))
-    messages.append({"role": "user", "content": prompt[:12000]})
 
     headers = {
-        "Authorization": f"Bearer {API_KEY}",
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
-        "X-Title": "Mention Bot - Nova AI"
+        "X-Title": "Mention Bot - Nova AI",
     }
     payload = {
-        "model": MODEL,
+        "model": OPENROUTER_MODEL,
         "messages": messages,
         "temperature": 0.7,
-        "max_tokens": 1200
+        "max_tokens": 1200,
     }
 
     async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(API_URL, headers=headers, json=payload)
+        response = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
         if response.is_error:
-            # Keep the provider's diagnostic in Railway logs, but do not expose
-            # raw upstream details to Telegram users.
             import logging
             logging.getLogger("mention-bot.ai").error(
                 "OpenRouter request failed: status=%s model=%s body=%s",
                 response.status_code,
-                MODEL,
+                OPENROUTER_MODEL,
                 response.text[:1200],
             )
             raise RuntimeError(
@@ -575,14 +574,12 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
     message = choice.get("message") or {}
     answer = message.get("content") if isinstance(message, dict) else None
     if answer is None:
-        # Log response metadata only: never log the user's prompt, API key,
-        # hidden reasoning, or full provider response.
         import logging
         logging.getLogger("mention-bot.ai").error(
             "OpenRouter returned null content: model=%s response_model=%s "
             "request_id=%s finish_reason=%s choice_keys=%s message_keys=%s "
             "has_refusal=%s has_reasoning=%s usage=%s",
-            MODEL,
+            OPENROUTER_MODEL,
             data.get("model"),
             response.headers.get("x-request-id"),
             choice.get("finish_reason"),
@@ -600,6 +597,98 @@ async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
     answer = answer.strip()
     if not answer:
         raise RuntimeError("The AI returned an empty response.")
+    return answer
+
+
+async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError(
+            "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required for Cloudflare Workers AI."
+        )
+
+    endpoint = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_MODEL}"
+    )
+    headers = {
+        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messages": messages,
+        "temperature": 0.7,
+        "max_tokens": 1200,
+    }
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(endpoint, headers=headers, json=payload)
+        if response.is_error:
+            import logging
+            logging.getLogger("mention-bot.ai").error(
+                "Cloudflare Workers AI request failed: status=%s model=%s body=%s",
+                response.status_code,
+                CLOUDFLARE_MODEL,
+                response.text[:1200],
+            )
+            raise RuntimeError(
+                f"Cloudflare Workers AI request failed (HTTP {response.status_code})."
+            )
+        data = response.json()
+
+    result = data.get("result") or {}
+    answer = result.get("response") if isinstance(result, dict) else None
+    if answer is None and isinstance(result, dict):
+        choices = result.get("choices") or []
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        message = choice.get("message") or {}
+        answer = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(answer, str) or not answer.strip():
+        import logging
+        logging.getLogger("mention-bot.ai").error(
+            "Cloudflare Workers AI returned no text: model=%s result_keys=%s",
+            CLOUDFLARE_MODEL,
+            sorted(result.keys()) if isinstance(result, dict) else [],
+        )
+        raise RuntimeError("Cloudflare Workers AI returned an empty or unsupported response.")
+    return answer.strip()
+
+
+async def ask_ai(db: sqlite3.Connection, chat_id: int, prompt: str) -> str:
+    prompt = (prompt or "").strip()
+    if not prompt:
+        raise ValueError("Please send a question.")
+
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.extend(_history(db, chat_id))
+    messages.append({"role": "user", "content": prompt[:12000]})
+
+    answer = None
+    provider = AI_PROVIDER if AI_PROVIDER in {"cloudflare", "openrouter"} else "cloudflare"
+
+    if provider == "cloudflare":
+        if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
+            try:
+                answer = await _ask_cloudflare(messages)
+            except Exception as exc:
+                import logging
+                logging.getLogger("mention-bot.ai").warning(
+                    "Cloudflare Workers AI failed; trying OpenRouter fallback: %s",
+                    str(exc)[:500],
+                )
+        else:
+            import logging
+            logging.getLogger("mention-bot.ai").warning(
+                "Cloudflare credentials are missing; trying OpenRouter fallback."
+            )
+
+        if answer is None:
+            if not OPENROUTER_API_KEY:
+                raise RuntimeError(
+                    "Cloudflare Workers AI is unavailable and OPENROUTER_API_KEY fallback is not configured."
+                )
+            answer = await _ask_openrouter(messages)
+    else:
+        answer = await _ask_openrouter(messages)
 
     _save(db, chat_id, "user", prompt)
     _save(db, chat_id, "assistant", answer)
