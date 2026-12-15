@@ -169,9 +169,22 @@ async def _ask_cloudflare(messages: List[Dict[str, str]]) -> str:
     headers = {"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}", "Content-Type": "application/json"}
     payload = {"messages": messages, "temperature": 0.7, "max_tokens": 900}
     started = time.perf_counter()
-    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
-        response = await client.post(endpoint, headers=headers, json=payload)
     logger = logging.getLogger("mention-bot.ai")
+    # Cloudflare inference can take longer during cold starts or busy periods.
+    # The old 15-second timeout caused intermittent ReadTimeout failures.
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+            response = await client.post(endpoint, headers=headers, json=payload)
+    except httpx.TimeoutException as exc:
+        elapsed = time.perf_counter() - started
+        logger.warning(
+            "Cloudflare Workers AI timed out after %.2fs (model=%s)",
+            elapsed,
+            CLOUDFLARE_MODEL,
+        )
+        raise RuntimeError(
+            "Cloudflare Workers AI is taking too long to respond. Please try again."
+        ) from exc
     logger.info("Cloudflare Workers AI request completed in %.2fs (HTTP %s)", time.perf_counter() - started, response.status_code)
     if response.is_error:
         logger.warning("Cloudflare Workers AI request failed: HTTP %s model=%s", response.status_code, CLOUDFLARE_MODEL)
