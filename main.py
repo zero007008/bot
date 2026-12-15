@@ -121,7 +121,7 @@ MUSIC_CATEGORIES = {
 
 
 def normalize_music_song(song):
-    return re.sub(r"\s+", " ", re.sub(r"[^\w]+, " ", str(song), flags=re.UNICODE)).strip().casefold()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", str(song), flags=re.UNICODE)).strip().casefold()
 
 
 def choose_unsent_music():
