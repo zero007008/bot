@@ -386,12 +386,50 @@ async def send_music_track(bot, target, song, slot_label):
 
     url = "https://api.alonexraj.shop/download"
     params = {"url": song, "type": "audio", "api_key": ANNE_API}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(150.0), follow_redirects=True) as client:
-        response = await client.get(url, params=params)
-        response.raise_for_status()
+    retryable_statuses = {429, 500, 502, 503, 504}
+    audio_bytes = None
+    content_type = ""
 
-    content_type = (response.headers.get("content-type") or "").lower()
-    audio_bytes = response.content
+    # The provider intermittently returns 500/503. Retry transient failures,
+    # but never log the request URL because it contains the API key.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(150.0), follow_redirects=True) as client:
+        for attempt in range(1, 4):
+            try:
+                response = await client.get(url, params=params)
+                if response.status_code in retryable_statuses:
+                    if attempt == 3:
+                        raise RuntimeError(
+                            f"Music provider remained unavailable (HTTP {response.status_code}) after 3 attempts."
+                        )
+                    retry_after = response.headers.get("Retry-After", "")
+                    try:
+                        delay = min(30.0, max(1.0, float(retry_after))) if retry_after else 2 ** attempt
+                    except ValueError:
+                        delay = 2 ** attempt
+                    log.warning(
+                        "Music provider temporary HTTP %s for '%s' (attempt %s/3); retrying in %.1fs.",
+                        response.status_code, song, attempt, delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                response.raise_for_status()
+                content_type = (response.headers.get("content-type") or "").lower()
+                audio_bytes = response.content
+                break
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as exc:
+                if attempt == 3:
+                    raise RuntimeError(
+                        f"Music provider connection failed after 3 attempts ({type(exc).__name__})."
+                    ) from None
+                delay = 2 ** attempt
+                log.warning(
+                    "Music provider connection issue for '%s' (attempt %s/3); retrying in %.1fs.",
+                    song, attempt, delay,
+                )
+                await asyncio.sleep(delay)
+
+    if audio_bytes is None:
+        raise RuntimeError("Music provider did not return an audio file after retries.")
     if not audio_bytes or "json" in content_type or content_type.startswith("text/"):
         raise RuntimeError("AnnieMusic did not return an audio file.")
     # Telegram Bot API cloud uploads are limited to 50 MB.
