@@ -1675,7 +1675,7 @@ async def send_ai_response(bot, chat_id: int, text: str, reply_to_message_id=Non
     chunks = split_telegram_text(text)
     total = len(chunks)
     for index, chunk in enumerate(chunks, start=1):
-        prefix = f"[{index}/{total}]\\n" if total > 1 else ""
+        prefix = f"[{index}/{total}] " if total > 1 else ""
         await bot.send_message(
             chat_id=chat_id,
             text=prefix + chunk,
