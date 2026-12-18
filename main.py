@@ -1644,6 +1644,45 @@ async def close_dice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.reply_text("🔒 ကစားသမားအသစ်ဝင်ခွင့် ပိတ်လိုက်ပါပြီ။ ပါဝင်ပြီးသားသူတွေ ဆက်ကစားနိုင်ပါတယ်။")
 
 
+def split_telegram_text(text: str, limit: int = 3800):
+    """Split long AI replies into Telegram-safe chunks without dropping content."""
+    text = str(text or "").strip()
+    if not text:
+        return ["(No response text.)"]
+
+    chunks = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > limit:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        if len(current) + len(line) > limit:
+            if current:
+                chunks.append(current)
+            current = ""
+        current += line
+
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+async def send_ai_response(bot, chat_id: int, text: str, reply_to_message_id=None):
+    """Send every part of a long AI response instead of truncating it."""
+    chunks = split_telegram_text(text)
+    total = len(chunks)
+    for index, chunk in enumerate(chunks, start=1):
+        prefix = f"[{index}/{total}]\\n" if total > 1 else ""
+        await bot.send_message(
+            chat_id=chat_id,
+            text=prefix + chunk,
+            reply_to_message_id=reply_to_message_id if index == 1 else None,
+        )
+
+
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prompt = " ".join(context.args).strip()
     if not prompt:
@@ -1652,7 +1691,7 @@ async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await context.bot.send_chat_action(update.effective_chat.id, "typing")
         answer = await ask_ai(db, update.effective_chat.id, prompt)
-        await update.effective_message.reply_text(answer[:4000])
+        await send_ai_response(context.bot, update.effective_chat.id, answer, reply_to_message_id=update.effective_message.message_id)
     except Exception as exc:
         log.exception("AI request failed")
         await update.effective_message.reply_text("AI error: " + str(exc)[:300])
@@ -1778,7 +1817,7 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await context.bot.send_chat_action(chat.id, "typing")
         answer = await ask_ai(db, chat.id, prompt)
-        await context.bot.send_message(chat_id=chat.id, text=answer[:4000])
+        await send_ai_response(context.bot, chat.id, answer)
     except Exception as exc:
         log.exception("AI message failed")
         await context.bot.send_message(chat_id=chat.id, text="AI error: " + str(exc)[:300])
