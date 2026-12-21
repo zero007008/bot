@@ -1747,6 +1747,41 @@ async def create_poll(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+def extract_mermaid_diagram(text):
+    """Return Mermaid flowchart source only when the message clearly contains one."""
+    text = str(text or "").strip()
+    fenced = re.search(r"```(?:mermaid)?\s*([\s\S]*?)\`\`\`", text, flags=re.IGNORECASE)
+    candidate = fenced.group(1).strip() if fenced else text
+    if not re.match(r"^(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\b", candidate, flags=re.IGNORECASE):
+        return None
+    if len(candidate) > 12000:
+        raise ValueError("Flowchart code is too long (maximum 12,000 characters).")
+    return candidate
+
+
+async def render_mermaid_png(diagram):
+    """Render Mermaid source as a PNG using the Mermaid.ink rendering service."""
+    import base64
+    import zlib
+
+    payload = json.dumps(
+        {"code": diagram, "mermaid": {"theme": "default"}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(zlib.compress(payload)).decode("ascii").rstrip("=")
+    url = "https://mermaid.ink/img/pako:" + encoded
+    async with httpx.AsyncClient(timeout=httpx.Timeout(35.0), follow_redirects=True) as client:
+        response = await client.get(url)
+        response.raise_for_status()
+        image_bytes = response.content
+        content_type = (response.headers.get("content-type") or "").lower()
+    if not image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n") or "image/png" not in content_type:
+        raise RuntimeError("Diagram renderer did not return a PNG image.")
+    if len(image_bytes) > 10 * 1024 * 1024:
+        raise RuntimeError("Rendered diagram exceeds Telegram's 10 MB photo limit.")
+    return image_bytes
+
+
 async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     chat = update.effective_chat
@@ -1823,6 +1858,26 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             prompt = re.sub(r"@" + re.escape(username), "", prompt, flags=re.IGNORECASE).strip()
         if not prompt:
             prompt = "Please help."
+
+    # Render Mermaid flowcharts as images without changing normal AI message handling.
+    try:
+        diagram = extract_mermaid_diagram(prompt)
+    except ValueError as exc:
+        await msg.reply_text(str(exc))
+        return
+    if diagram:
+        try:
+            await context.bot.send_chat_action(chat.id, "upload_photo")
+            image_bytes = await render_mermaid_png(diagram)
+            await msg.reply_photo(
+                photo=InputFile(io.BytesIO(image_bytes), filename="stellar-flowchart.png"),
+                caption="📊 Flowchart",
+            )
+        except Exception:
+            log.exception("Mermaid flowchart rendering failed")
+            await msg.reply_text("Diagram ကို ပုံအဖြစ်ဖန်တီးမရသေးပါ။ Mermaid syntax ကို စစ်ပြီး ပြန်ပို့ပေးပါ။")
+        return
+
     try:
         await context.bot.send_chat_action(chat.id, "typing")
         answer = await ask_ai(db, chat.id, prompt)
