@@ -1,6 +1,7 @@
 import asyncio
 import html
 import io
+import json
 import mimetypes
 import logging
 import os
@@ -1750,7 +1751,7 @@ async def create_poll(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def extract_mermaid_diagram(text):
     """Return Mermaid flowchart source only when the message clearly contains one."""
     text = str(text or "").strip()
-    fenced = re.search(r"```(?:mermaid)?\s*([\s\S]*?)\`\`\`", text, flags=re.IGNORECASE)
+    fenced = re.search(r"```(?:mermaid)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
     candidate = fenced.group(1).strip() if fenced else text
     if not re.match(r"^(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\b", candidate, flags=re.IGNORECASE):
         return None
@@ -1775,7 +1776,7 @@ async def render_mermaid_png(diagram):
         response.raise_for_status()
         image_bytes = response.content
         content_type = (response.headers.get("content-type") or "").lower()
-    if not image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n") or "image/png" not in content_type:
+    if not image_bytes.startswith(b"\x89PNG\r\n\x1a\n") or "image/png" not in content_type:
         raise RuntimeError("Diagram renderer did not return a PNG image.")
     if len(image_bytes) > 10 * 1024 * 1024:
         raise RuntimeError("Rendered diagram exceeds Telegram's 10 MB photo limit.")
