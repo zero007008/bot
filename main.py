@@ -1334,8 +1334,8 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
             last = record.get("last_name") or ""
             username = record.get("username") or ""
             name = " ".join(x for x in (first, last) if x).strip() or username or str(uid)
-            unique_members[uid] = name
-        rows = sorted(unique_members.items(), key=lambda item: item[1].casefold())
+            unique_members[uid] = {"name": name, "username": username}
+        rows = sorted(unique_members.items(), key=lambda item: item[1]["name"].casefold())
         if not rows:
             await status_msg.edit_text("ဒီ Group မှာ mention လုပ်နိုင်တဲ့ member မတွေ့ပါ။")
             return
@@ -1359,8 +1359,9 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prefix = html.escape(" ".join(context.args or []) or "Attention everyone!") + "\n\n"
     text = prefix
     sent = 0
-    for uid, name in rows:
-        username = next((record.get("username") or "" for record in member_records if int(record["id"]) == uid), "")
+    for uid, member_data in rows:
+        name = member_data["name"]
+        username = member_data["username"]
         display = "@" + username if username else name
         mention = '<a href="tg://user?id=' + str(uid) + '">' + html.escape(display) + '</a> '
         if len(text) + len(mention) > 3800:
