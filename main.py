@@ -1770,7 +1770,7 @@ async def render_mermaid_png(diagram):
         ensure_ascii=False,
     ).encode("utf-8")
     encoded = base64.urlsafe_b64encode(zlib.compress(payload)).decode("ascii").rstrip("=")
-    url = "https://mermaid.ink/img/pako:" + encoded
+    url = "https://mermaid.ink/img/pako:" + encoded + "?type=png"
     async with httpx.AsyncClient(timeout=httpx.Timeout(35.0), follow_redirects=True) as client:
         response = await client.get(url)
         response.raise_for_status()
