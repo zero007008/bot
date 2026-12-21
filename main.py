@@ -1360,7 +1360,9 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = prefix
     sent = 0
     for uid, name in rows:
-        mention = '<a href="tg://user?id=' + str(uid) + '">' + html.escape(name) + '</a> '
+        username = next((record.get("username") or "" for record in member_records if int(record["id"]) == uid), "")
+        display = "@" + username if username else name
+        mention = '<a href="tg://user?id=' + str(uid) + '">' + html.escape(display) + '</a> '
         if len(text) + len(mention) > 3800:
             await context.bot.send_message(target, text, parse_mode="HTML")
             sent += 1
