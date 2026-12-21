@@ -1341,7 +1341,13 @@ async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         count = len(rows)
         sync_note = f"Notion ထဲ {notion_synced} ယောက် သိမ်းပြီးပါပြီ။" if not notion_error else f"Notion sync မအောင်မြင်ပါ ({notion_error})။"
-        await status_msg.edit_text(f"Member {count} ယောက်ရရှိပါပြီ။ {sync_note}\nထပ်နေသော User ID များကို ဖယ်ပြီး Mention ပို့နေပါတယ်…")
+        try:
+            await status_msg.edit_text(f"Member {count} ယောက်ရရှိပါပြီ။ {sync_note}\nထပ်နေသော User ID များကို ဖယ်ပြီး Mention ပို့နေပါတယ်…")
+        except Exception as status_exc:
+            # A temporary Telegram Bot API connection failure while updating progress
+            # must not turn a successful Telethon participant scan into a false scan error.
+            log.warning("Could not update /all progress message; continuing with %s scanned members: %s",
+                        count, type(status_exc).__name__)
     except FloodWaitError as exc:
         await status_msg.edit_text(f"Telegram က ခဏစောင့်ခိုင်းနေပါတယ်။ {exc.seconds} စက္ကန့်နောက်မှ ပြန်စမ်းပါ။")
         return
