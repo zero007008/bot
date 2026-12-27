@@ -62,7 +62,16 @@ def ensure_team_schema(conn):
       details TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS idx_team_tasks_status ON team_tasks(status);
+    CREATE TABLE IF NOT EXISTS bot_groups (
+      chat_id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT 'supergroup',
+      username TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      added_at TEXT NOT NULL,
+      last_seen TEXT NOT NULL
+    );
+        CREATE INDEX IF NOT EXISTS idx_team_tasks_status ON team_tasks(status);
     CREATE INDEX IF NOT EXISTS idx_team_audit_created ON team_audit_logs(created_at);
     """)
     conn.commit()
@@ -141,6 +150,78 @@ def team_page():
 
 
 @team_bp.get("/team/api/bootstrap")
+def bootstrap():
+    user, conn, failure = authorized({"Owner", "Admin", "Channel Manager", "Group Manager", "Moderator"})
+    if failure:
+        return failure
+    try:
+        groups = [dict(r) for r in conn.execute(
+            "SELECT chat_id,title,type,username,status,added_at,last_seen FROM bot_groups ORDER BY status DESC,title COLLATE NOCASE"
+        )]
+        active_ids = [int(g["chat_id"]) for g in groups if g["status"] == "active"]
+        requested = (request.args.get("group_id") or "all").strip()
+        if requested == "all":
+            scope_ids = active_ids
+            selected_group = "all"
+        else:
+            try:
+                selected_id = int(requested)
+            except ValueError:
+                return jsonify({"ok": False, "error": "Invalid group selection."}), 400
+            if selected_id not in active_ids:
+                return jsonify({"ok": False, "error": "This group is not currently active for Nova."}), 404
+            scope_ids = [selected_id]
+            selected_group = selected_id
+
+        member_total = active_total = activity_total = 0
+        recent_members = []
+        if scope_ids:
+            marks = ",".join("?" for _ in scope_ids)
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+            member_total = conn.execute(
+                f"SELECT COUNT(DISTINCT uid) FROM members WHERE chat IN ({marks})", scope_ids
+            ).fetchone()[0]
+            active_total = conn.execute(
+                f"SELECT COUNT(DISTINCT uid) FROM members WHERE chat IN ({marks}) AND seen>=?",
+                [*scope_ids, cutoff]
+            ).fetchone()[0]
+            recent_members = [dict(r) for r in conn.execute(
+                f"""SELECT m.uid AS user_id,m.name,m.seen,m.chat AS chat_id,
+                    COALESCE(g.title,CAST(m.chat AS TEXT)) AS group_title
+                    FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat
+                    WHERE m.chat IN ({marks}) ORDER BY m.seen DESC LIMIT 20""", scope_ids
+            )]
+            activity_total = conn.execute(
+                f"SELECT COALESCE(SUM(message_count),0) FROM activity_counts WHERE chat IN ({marks}) AND day>=date('now','-7 days')",
+                scope_ids
+            ).fetchone()[0]
+
+        tasks = [dict(r) for r in conn.execute("SELECT * FROM team_tasks ORDER BY id DESC LIMIT 8")]
+        task_counts = {r["status"]: r["n"] for r in conn.execute("SELECT status,COUNT(*) n FROM team_tasks GROUP BY status")}
+        roles = [{"user_id": OWNER_ID, "display_name": "Project Owner", "username": "", "role": "Owner", "created_at": "Protected"}] + [
+            dict(r) for r in conn.execute("SELECT user_id,display_name,username,role,created_at FROM team_roles ORDER BY created_at DESC")
+        ]
+        announcements = [dict(r) for r in conn.execute("SELECT * FROM team_announcements ORDER BY id DESC LIMIT 5")]
+        logs = [dict(r) for r in conn.execute("SELECT * FROM team_audit_logs ORDER BY id DESC LIMIT 8")]
+        return jsonify({
+            "ok": True, "user": user, "role": current_role(conn, user["id"]),
+            "groups": groups, "selected_group": selected_group,
+            "stats": {
+                "groups": len(active_ids), "members": member_total, "active": active_total,
+                "tasks_pending": task_counts.get("Pending", 0),
+                "tasks_progress": task_counts.get("In Progress", 0),
+                "tasks_done": task_counts.get("Completed", 0),
+                "announcements": conn.execute("SELECT COUNT(*) FROM team_announcements").fetchone()[0],
+                "messages_week": activity_total
+            },
+            "members": recent_members, "roles": roles, "tasks": tasks,
+            "announcements": announcements, "logs": logs
+        })
+    finally:
+        conn.close()
+
+
+@team_bp.post("/team/api/roles")
 def bootstrap():
     user, conn, failure = authorized({"Owner", "Admin", "Channel Manager", "Group Manager", "Moderator"})
     if failure:
