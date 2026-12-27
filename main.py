@@ -192,6 +192,14 @@ db.execute("""INSERT OR IGNORE INTO bot_groups(chat_id,title,type,status,added_a
 if GROUP_ID.lstrip("-").isdigit():
     db.execute("""INSERT OR IGNORE INTO bot_groups(chat_id,title,type,status,added_at,last_seen)
         VALUES(?, '', 'supergroup', 'active', ?, ?)""", (int(GROUP_ID), _stamp, _stamp))
+# Preserve the legacy /setgroup destination as a discovered group during migration.
+_legacy_group = db.execute("SELECT value FROM bot_settings WHERE key='group_chat_id'").fetchone()
+if _legacy_group and str(_legacy_group[0]).lstrip("-").isdigit():
+    db.execute("""INSERT OR IGNORE INTO bot_groups(chat_id,title,type,status,added_at,last_seen)
+        VALUES(?, '', 'supergroup', 'active', ?, ?)""", (int(_legacy_group[0]), _stamp, _stamp))
+# Recover groups with historical activity even if their member cache is empty.
+db.execute("""INSERT OR IGNORE INTO bot_groups(chat_id,title,type,status,added_at,last_seen)
+    SELECT DISTINCT chat, '', 'supergroup', 'active', ?, ? FROM activity_counts""", (_stamp, _stamp))
 db.commit()
 ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY, notion_version="2025-09-03") if NOTION_KEY else None
@@ -2096,7 +2104,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
     start_bridge_server()
     log.info("Notion Telegram Group Bot starting")
-    app.run_polling(drop_pending_updates=True)
+    app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == "__main__":
