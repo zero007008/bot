@@ -254,13 +254,55 @@ def bootstrap():
                 "tasks_pending": task_counts.get("Pending", 0),
                 "tasks_progress": task_counts.get("In Progress", 0),
                 "tasks_done": task_counts.get("Completed", 0),
-                "announcements": conn.execute("SELECT COUNT(*) FROM team_announcements").fetchone()[0],
-                "messages_week": activity_total
+                "announcements": conn.execute("SELECT COUNT(*) FROM team_announcements").fetchone()[0]
             },
             "members": recent_members, "mentions": recent_mentions,
             "roles": roles, "tasks": tasks,
             "announcements": announcements, "logs": logs
         })
+    finally:
+        conn.close()
+
+
+@team_bp.get("/team/api/members")
+def list_members():
+    user, conn, failure = authorized({"Owner", "Admin", "Channel Manager", "Group Manager", "Moderator"})
+    if failure:
+        return failure
+    try:
+        groups = [int(r["chat_id"]) for r in conn.execute(
+            "SELECT chat_id FROM bot_groups WHERE status='active'"
+        )]
+        requested = (request.args.get("group_id") or "all").strip()
+        if requested == "all":
+            scope_ids = groups
+        else:
+            try:
+                selected = int(requested)
+            except ValueError:
+                return jsonify({"ok": False, "error": "Invalid group selection."}), 400
+            if selected not in groups:
+                return jsonify({"ok": False, "error": "This group is not currently active for Nova."}), 404
+            scope_ids = [selected]
+        try:
+            limit = max(1, min(100, int(request.args.get("limit", 100))))
+            offset = max(0, int(request.args.get("offset", 0)))
+        except ValueError:
+            return jsonify({"ok": False, "error": "Invalid pagination values."}), 400
+        if not scope_ids:
+            return jsonify({"ok": True, "members": [], "total": 0, "limit": limit, "offset": offset})
+        marks = ",".join("?" for _ in scope_ids)
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM members WHERE chat IN ({marks})", scope_ids
+        ).fetchone()[0]
+        rows = [dict(r) for r in conn.execute(
+            f"""SELECT m.uid AS user_id,m.name,m.seen,m.chat AS chat_id,
+                COALESCE(g.title,CAST(m.chat AS TEXT)) AS group_title
+                FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat
+                WHERE m.chat IN ({marks}) ORDER BY m.seen DESC LIMIT ? OFFSET ?""",
+            [*scope_ids, limit, offset]
+        )]
+        return jsonify({"ok": True, "members": rows, "total": total, "limit": limit, "offset": offset})
     finally:
         conn.close()
 
