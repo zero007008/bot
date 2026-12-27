@@ -29,7 +29,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 .group-toolbar select{min-width:220px;max-width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 12px;color:var(--ink)}
 .group-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:12px 0 16px}
 .group-card{padding:14px;border:1px solid var(--line);border-radius:12px;background:#fff;cursor:pointer;text-align:left;transition:transform .18s,box-shadow .18s,border-color .18s}
-.group-card:hover{transform:translateY(-2px);box-shadow:0 8px 22px #173b2b10;border-color:#9acdb8}
+.group-card:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 8px 22px #173b2b10;border-color:#9acdb8}.group-card:disabled{cursor:default;opacity:.68}
 .group-card strong{display:block;font-size:13px;overflow-wrap:anywhere}.group-card small{display:block;color:var(--muted);margin-top:5px;font-size:11px}
 .group-status{display:inline-block;margin-top:9px;padding:4px 7px;border-radius:20px;background:var(--mint);color:var(--green);font-size:10px;font-weight:700}
 .group-status.off{background:#f2f3f3;color:#78827e}.card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
@@ -126,7 +126,7 @@ function render(){
  const wanted=String(data.selected_group??selectedGroup??'all');
  filter.innerHTML='<option value="all">All active groups</option>'+data.groups.filter(g=>g.status==='active').map(g=>'<option value="'+g.chat_id+'">'+esc(g.title||('Group '+g.chat_id))+'</option>').join('');
  filter.value=wanted;selectedGroup=filter.value||'all';
- document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" onclick="selectGroup('+g.chat_id+')"><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
+ document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" '+(g.status==='active'?'onclick="selectGroup('+g.chat_id+')"':'disabled')+'><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
  document.getElementById('statMembers').textContent=s.members.toLocaleString();document.getElementById('statActive').textContent=s.active.toLocaleString();document.getElementById('statPending').textContent=s.tasks_pending.toLocaleString();document.getElementById('statAnnouncements').textContent=s.announcements.toLocaleString();
  document.getElementById('pendingFoot').textContent=s.tasks_pending;document.getElementById('progressFoot').textContent=s.tasks_progress;document.getElementById('doneFoot').textContent=s.tasks_done;
  const vals=[s.tasks_pending,s.tasks_progress,s.tasks_done],max=Math.max(1,...vals);
