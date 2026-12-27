@@ -96,7 +96,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
     <section class="card panel"><div class="panel-title"><div><strong>Latest Tasks</strong><div class="panel-sub">Team work at a glance</div></div><button class="btn ghost" onclick="navigate('tasks')">View all →</button></div><div class="activity-list" id="recentTasks"><div class="empty">No tasks created yet.</div></div></section>
    </div>
   </section>
-  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Members collected across Nova's active Telegram groups.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>GROUP</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div></div></section>
+  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Full roster across the selected group scope. Use /syncmembers in Nova to refresh every connected group.</p></div><span class="role-tag" id="membersCountLabel">0 members</span></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>GROUP</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div><div style="display:flex;justify-content:center;padding-top:14px"><button class="btn soft" id="loadMoreMembersBtn">Load more members</button></div></div></section>
   <section class="view" id="view-roles"><div class="section-head"><div><h2>Admin &amp; Roles</h2><p>Only the Owner can grant or revoke elevated roles.</p></div><button class="btn" id="addRoleBtn">＋ Add Admin</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>USER</th><th>TELEGRAM ID</th><th>ROLE</th><th>ADDED</th><th>ACTION</th></tr></thead><tbody id="rolesTable"></tbody></table></div></div></section>
   <section class="view" id="view-tasks"><div class="section-head"><div><h2>Tasks</h2><p>Create and track team work.</p></div><button class="btn" id="addTaskBtn">＋ New Task</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>STATUS</th><th>CREATED</th><th>UPDATE</th></tr></thead><tbody id="tasksTable"></tbody></table></div></div></section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
@@ -106,14 +106,14 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 </div>
 <div class="modal-back" id="modalBack"><div class="modal" id="modal"></div></div><div class="toast" id="toast"></div>
 <script>
-const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';
+const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';let memberOffset=0;let memberRows=[];let memberTotal=0;
 tg?.ready();tg?.expand();
 document.getElementById('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function date(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?'—':d.toLocaleString()}
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2600)}
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
-function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open')}
+function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
 document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
 function emptyRow(cols,msg){return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>'}
@@ -150,7 +150,20 @@ function render(){
  document.getElementById('addTaskBtn').style.display=['Owner','Admin','Group Manager'].includes(data.role)?'':'none';
  document.getElementById('addAnnouncementBtn').style.display=['Owner','Admin','Channel Manager'].includes(data.role)?'':'none';
 }
-async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render()}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
+async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true)}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
+async function loadMembers(reset=false){
+ if(reset){memberOffset=0;memberRows=[]}
+ try{
+  const q='group_id='+encodeURIComponent(selectedGroup)+'&limit=100&offset='+memberOffset;
+  const result=await api('members?'+q);
+  memberRows=reset?result.members:memberRows.concat(result.members);
+  memberTotal=result.total;memberOffset=memberRows.length;
+  document.getElementById('membersTable').innerHTML=memberRows.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+esc(m.group_title||'—')+'</td><td>'+date(m.seen)+'</td></tr>').join('')||emptyRow(4,'No members found. Run /syncmembers in Nova to scan the full rosters.');
+  document.getElementById('membersCountLabel').textContent=memberTotal.toLocaleString()+' memberships';
+  const more=document.getElementById('loadMoreMembersBtn');more.style.display=memberOffset<memberTotal?'':'none';
+ }catch(e){showToast(e.message)}
+}
+document.getElementById('loadMoreMembersBtn').addEventListener('click',()=>loadMembers(false));
 function selectGroup(id){selectedGroup=String(id);loadData()}
 document.getElementById('groupFilter').addEventListener('change',e=>{selectedGroup=e.target.value;loadData()});
 async function revokeRole(id){if(!confirm('Revoke elevated role for Telegram ID '+id+'?'))return;try{await api('roles/'+id,'DELETE');showToast('Role revoked.');await loadData()}catch(e){showToast(e.message)}}
