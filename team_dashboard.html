@@ -23,7 +23,16 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 .top-right{display:flex;align-items:center;gap:18px}.date{color:#64746d;font-size:12px}.user-pill{display:flex;align-items:center;gap:9px}.user-pill .avatar{background:var(--green);color:white}
 .content{padding:23px 26px 40px;max-width:1600px;margin:auto}.section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:4px 0 17px}.section-head h2{font-size:17px;margin:0}.section-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
 .btn{background:var(--green);color:white;padding:10px 14px;border-radius:9px;font-weight:700;box-shadow:0 4px 12px #07845f22}.btn.soft{background:var(--mint);color:var(--green);box-shadow:none}.btn.ghost{background:#fff;color:#56675f;border:1px solid var(--line);box-shadow:none}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:15px}.card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:13px;margin-bottom:15px}
+.group-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:14px 0}
+.group-toolbar label{font-size:12px;font-weight:700;color:var(--muted)}
+.group-toolbar select{min-width:220px;max-width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 12px;color:var(--ink)}
+.group-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:12px 0 16px}
+.group-card{padding:14px;border:1px solid var(--line);border-radius:12px;background:#fff;cursor:pointer;text-align:left;transition:transform .18s,box-shadow .18s,border-color .18s}
+.group-card:hover{transform:translateY(-2px);box-shadow:0 8px 22px #173b2b10;border-color:#9acdb8}
+.group-card strong{display:block;font-size:13px;overflow-wrap:anywhere}.group-card small{display:block;color:var(--muted);margin-top:5px;font-size:11px}
+.group-status{display:inline-block;margin-top:9px;padding:4px 7px;border-radius:20px;background:var(--mint);color:var(--green);font-size:10px;font-weight:700}
+.group-status.off{background:#f2f3f3;color:#78827e}.card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
 .stat{padding:17px;display:flex;justify-content:space-between;align-items:center;min-height:106px}.stat-label{color:#607169;font-size:12px;font-weight:600}.stat-value{font-size:27px;font-weight:800;margin:7px 0 3px;letter-spacing:-.8px}.trend{font-size:11px;color:var(--green);background:var(--mint);padding:5px 8px;border-radius:20px;display:inline-block}.stat-icon{width:46px;height:46px;border-radius:13px;background:var(--mint);display:grid;place-items:center;font-size:22px;color:var(--green)}
 .grid-main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:14px;margin-bottom:14px}.panel{padding:17px}.panel-title{display:flex;justify-content:space-between;align-items:center;gap:10px}.panel-title strong{font-size:15px}.panel-sub{font-size:11px;color:var(--muted);margin-top:4px}
 .chart{height:190px;display:flex;align-items:flex-end;gap:clamp(8px,2vw,24px);padding:22px 9px 0;border-bottom:1px solid var(--line);margin-top:10px}
@@ -36,7 +45,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 .modal-back{position:fixed;inset:0;background:#14231dcc;display:none;align-items:center;justify-content:center;padding:18px;z-index:20}.modal-back.show{display:flex}.modal{width:min(470px,100%);background:white;border-radius:16px;padding:20px;box-shadow:0 20px 60px #0003}.modal h3{margin:0 0 5px}.modal p{font-size:12px;color:var(--muted);line-height:1.5}.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:15px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#173b2b;color:#fff;padding:11px 16px;border-radius:10px;box-shadow:0 6px 24px #0002;z-index:30;display:none;font-size:12px}.toast.show{display:block}
 @media(max-width:1050px){.stats{grid-template-columns:repeat(2,1fr)}.grid-main,.lower-grid{grid-template-columns:1fr}}
-@media(max-width:700px){.layout{grid-template-columns:1fr}.sidebar{position:fixed;left:-250px;top:0;width:235px;z-index:15;transition:left .22s;box-shadow:12px 0 35px #0001}.sidebar.open{left:0}.hamb{display:block}.topbar{height:64px;padding:0 14px}.page-title{font-size:19px}.welcome,.date{display:none}.top-right{gap:9px}.content{padding:16px 13px 30px}.stats{gap:9px}.stat{padding:13px;min-height:96px}.stat-value{font-size:23px}.stat-icon{width:38px;height:38px}.panel{padding:14px}.chart{height:160px}.chart-foot strong{font-size:11px}.form-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.group-toolbar{align-items:stretch}.group-toolbar select{width:100%}.layout{grid-template-columns:1fr}.sidebar{position:fixed;left:-250px;top:0;width:235px;z-index:15;transition:left .22s;box-shadow:12px 0 35px #0001}.sidebar.open{left:0}.hamb{display:block}.topbar{height:64px;padding:0 14px}.page-title{font-size:19px}.welcome,.date{display:none}.top-right{gap:9px}.content{padding:16px 13px 30px}.stats{gap:9px}.stat{padding:13px;min-height:96px}.stat-value{font-size:23px}.stat-icon{width:38px;height:38px}.panel{padding:14px}.chart{height:160px}.chart-foot strong{font-size:11px}.form-grid{grid-template-columns:1fr}}
 </style></head>
 <body>
 <div class="layout">
@@ -59,12 +68,18 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
  <div class="content">
   <section class="view active" id="view-dashboard">
    <div class="section-head"><div><h2>Team Overview</h2><p>Live summary from Nova's connected database.</p></div><button class="btn soft" onclick="loadData()">↻ Refresh</button></div>
+   <div class="group-toolbar">
+    <div><label for="groupFilter">TELEGRAM GROUP SCOPE</label><div class="panel-sub">Automatically detected groups where Nova is a member.</div></div>
+    <select id="groupFilter" aria-label="Choose Telegram group"><option value="all">All active groups</option></select>
+   </div>
    <div class="stats">
+    <div class="card stat"><div><div class="stat-label">Connected Groups</div><div class="stat-value" id="statGroups">—</div><span class="trend">Auto detected</span></div><div class="stat-icon">▦</div></div>
     <div class="card stat"><div><div class="stat-label">Total Members</div><div class="stat-value" id="statMembers">—</div><span class="trend">Registered users</span></div><div class="stat-icon">♙</div></div>
     <div class="card stat"><div><div class="stat-label">Active Members</div><div class="stat-value" id="statActive">—</div><span class="trend">Seen in 30 days</span></div><div class="stat-icon">◉</div></div>
     <div class="card stat"><div><div class="stat-label">Pending Tasks</div><div class="stat-value" id="statPending">—</div><span class="trend">Need attention</span></div><div class="stat-icon" style="background:#fff5dd;color:#b58420">▣</div></div>
     <div class="card stat"><div><div class="stat-label">Announcements</div><div class="stat-value" id="statAnnouncements">—</div><span class="trend">Team updates</span></div><div class="stat-icon">♢</div></div>
    </div>
+   <section class="card panel" style="margin-bottom:14px"><div class="panel-title"><div><strong>Connected Telegram Groups</strong><div class="panel-sub">Tap a group to view its member and activity data.</div></div><span class="role-tag" id="groupCountLabel">0 groups</span></div><div class="group-grid" id="groupCards"><div class="empty">Waiting for group updates…</div></div></section>
    <div class="grid-main">
     <section class="card panel"><div class="panel-title"><div><strong>Task Progress</strong><div class="panel-sub">Current team workload</div></div><span class="role-tag">All tasks</span></div>
      <div class="chart" id="taskChart"><div class="empty">Loading chart…</div></div>
@@ -77,7 +92,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
     <section class="card panel"><div class="panel-title"><div><strong>Latest Tasks</strong><div class="panel-sub">Team work at a glance</div></div><button class="btn ghost" onclick="navigate('tasks')">View all →</button></div><div class="activity-list" id="recentTasks"><div class="empty">No tasks created yet.</div></div></section>
    </div>
   </section>
-  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Members collected by Nova in the connected Telegram group.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div></div></section>
+  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Members collected across Nova's active Telegram groups.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>GROUP</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div></div></section>
   <section class="view" id="view-roles"><div class="section-head"><div><h2>Admin &amp; Roles</h2><p>Only the Owner can grant or revoke elevated roles.</p></div><button class="btn" id="addRoleBtn">＋ Add Admin</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>USER</th><th>TELEGRAM ID</th><th>ROLE</th><th>ADDED</th><th>ACTION</th></tr></thead><tbody id="rolesTable"></tbody></table></div></div></section>
   <section class="view" id="view-tasks"><div class="section-head"><div><h2>Tasks</h2><p>Create and track team work.</p></div><button class="btn" id="addTaskBtn">＋ New Task</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>STATUS</th><th>CREATED</th><th>UPDATE</th></tr></thead><tbody id="tasksTable"></tbody></table></div></div></section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
@@ -87,7 +102,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 </div>
 <div class="modal-back" id="modalBack"><div class="modal" id="modal"></div></div><div class="toast" id="toast"></div>
 <script>
-const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';
+const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';
 tg?.ready();tg?.expand();
 document.getElementById('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -105,12 +120,20 @@ function render(){
  ['sideName','topName'].forEach(id=>document.getElementById(id).textContent=u.name);
  ['sideRole','topRole'].forEach(id=>document.getElementById(id).textContent=data.role);
  document.getElementById('welcome').textContent='Welcome back, '+u.name+' — here is your team overview.';
+ document.getElementById('statGroups').textContent=(s.groups||0).toLocaleString();
+ document.getElementById('groupCountLabel').textContent=(s.groups||0)+' active groups';
+ const filter=document.getElementById('groupFilter');
+ const wanted=String(data.selected_group??selectedGroup??'all');
+ filter.innerHTML='<option value="all">All active groups</option>'+data.groups.filter(g=>g.status==='active').map(g=>'<option value="'+g.chat_id+'">'+esc(g.title||('Group '+g.chat_id))+'</option>').join('');
+ filter.value=wanted;selectedGroup=filter.value||'all';
+ document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" onclick="selectGroup('+g.chat_id+')"><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
  document.getElementById('statMembers').textContent=s.members.toLocaleString();document.getElementById('statActive').textContent=s.active.toLocaleString();document.getElementById('statPending').textContent=s.tasks_pending.toLocaleString();document.getElementById('statAnnouncements').textContent=s.announcements.toLocaleString();
  document.getElementById('pendingFoot').textContent=s.tasks_pending;document.getElementById('progressFoot').textContent=s.tasks_progress;document.getElementById('doneFoot').textContent=s.tasks_done;
  const vals=[s.tasks_pending,s.tasks_progress,s.tasks_done],max=Math.max(1,...vals);
  document.getElementById('taskChart').innerHTML=vals.map((v,i)=>'<div class="bar-wrap"><div class="bar" style="height:'+Math.max(4,v/max*100)+'%"></div><div class="bar-label">'+['Pending','In Progress','Done'][i]+'</div></div>').join('');
- const memberRows=data.members.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+date(m.seen)+'</td></tr>').join('');
- document.getElementById('recentMembers').innerHTML=memberRows||emptyRow(3,'No members found.');document.getElementById('membersTable').innerHTML=memberRows||emptyRow(3,'No members found.');
+ const memberRows=data.members.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+esc(m.group_title||'—')+'</td><td>'+date(m.seen)+'</td></tr>').join('');
+ const recentRows=data.members.slice(0,8).map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+date(m.seen)+'</td></tr>').join('');
+ document.getElementById('recentMembers').innerHTML=recentRows||emptyRow(3,'No members found.');document.getElementById('membersTable').innerHTML=memberRows||emptyRow(4,'No members found.');
  document.getElementById('rolesTable').innerHTML=data.roles.map(r=>'<tr><td><strong>'+esc(r.display_name||r.user_id)+'</strong>'+(r.username?'<div class="panel-sub">@'+esc(r.username)+'</div>':'')+'</td><td>'+r.user_id+'</td><td><span class="role-tag">'+esc(r.role)+'</span></td><td>'+date(r.created_at)+'</td><td>'+(r.role==='Owner'?'<span class="status">Protected</span>':'<button class="btn ghost" onclick="revokeRole('+r.user_id+')">Revoke</button>')+'</td></tr>').join('')||emptyRow(5,'No additional admins or moderators yet.');
  document.getElementById('tasksTable').innerHTML=data.tasks.map(t=>'<tr><td><strong>'+esc(t.title)+'</strong><div class="panel-sub">'+esc(t.description)+'</div></td><td><span class="status '+statusClass(t.status)+'">'+esc(t.status)+'</span></td><td>'+date(t.created_at)+'</td><td><select onchange="changeTask('+t.id+',this.value)" style="border:1px solid var(--line);padding:7px;border-radius:7px"><option '+(t.status==='Pending'?'selected':'')+'>Pending</option><option '+(t.status==='In Progress'?'selected':'')+'>In Progress</option><option '+(t.status==='Completed'?'selected':'')+'>Completed</option></select></td></tr>').join('')||emptyRow(4,'No tasks created yet.');
  document.getElementById('recentTasks').innerHTML=data.tasks.slice(0,4).map(t=>'<div class="activity-row"><div class="activity-icon">☑</div><div class="activity-copy"><strong>'+esc(t.title)+'</strong><small>'+esc(t.status)+'</small></div></div>').join('')||'<div class="empty">No tasks created yet.</div>';
@@ -122,7 +145,9 @@ function render(){
  document.getElementById('addTaskBtn').style.display=['Owner','Admin','Group Manager'].includes(data.role)?'':'none';
  document.getElementById('addAnnouncementBtn').style.display=['Owner','Admin','Channel Manager'].includes(data.role)?'':'none';
 }
-async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');data=await api('bootstrap');render()}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
+async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render()}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
+function selectGroup(id){selectedGroup=String(id);loadData()}
+document.getElementById('groupFilter').addEventListener('change',e=>{selectedGroup=e.target.value;loadData()});
 async function revokeRole(id){if(!confirm('Revoke elevated role for Telegram ID '+id+'?'))return;try{await api('roles/'+id,'DELETE');showToast('Role revoked.');await loadData()}catch(e){showToast(e.message)}}
 async function changeTask(id,status){try{await api('tasks/'+id,'PATCH',{status});showToast('Task updated.');await loadData()}catch(e){showToast(e.message)}}
 function openModal(kind){let title='',fields='',submit='';if(kind==='role'){title='Add Team Role';fields='<div class="field"><label>Telegram Numeric ID</label><input id="fId" inputmode="numeric" placeholder="Example: 123456789"></div><div class="field"><label>Display Name (optional)</label><input id="fName" placeholder="Member name"></div><div class="field"><label>Username (optional)</label><input id="fUsername" placeholder="@username"></div><div class="field"><label>Role</label><select id="fRole"><option>Admin</option><option>Channel Manager</option><option>Group Manager</option><option>Moderator</option></select></div>';submit='saveRole()'}else if(kind==='task'){title='Create Task';fields='<div class="field"><label>Task Title</label><input id="fTitle" placeholder="What needs to be done?"></div><div class="field"><label>Description</label><textarea id="fBody" placeholder="Add details…"></textarea></div>';submit='saveTask()'}else{title='New Announcement';fields='<div class="field"><label>Title</label><input id="fTitle" placeholder="Announcement title"></div><div class="field"><label>Message</label><textarea id="fBody" placeholder="Write an update for your team…"></textarea></div>';submit='saveAnnouncement()'}document.getElementById('modal').innerHTML='<h3>'+title+'</h3><p>Changes are saved to Nova’s persistent database.</p>'+fields+'<div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="'+submit+'">Save</button></div>';document.getElementById('modalBack').classList.add('show')}
