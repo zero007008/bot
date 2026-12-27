@@ -19,7 +19,7 @@ from ai_service import ask_ai, ensure_ai_tables, MODEL as AI_MODEL, API_KEY as A
 from bridge_api import start_bridge_server
 from telegram import Update, ReactionTypeEmoji, InputFile, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.constants import ChatType
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CallbackQueryHandler, ChatMemberHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 from openpyxl import Workbook
@@ -173,6 +173,26 @@ if "round_no" not in dice_columns:
 db.execute("CREATE TABLE IF NOT EXISTS music_sent (run_date TEXT NOT NULL, slot TEXT NOT NULL, song TEXT NOT NULL, PRIMARY KEY(run_date,slot))")
 db.execute("CREATE TABLE IF NOT EXISTS activity_counts (chat INTEGER NOT NULL, uid INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL, message_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat,uid,day))")
 db.commit()
+
+# Track every Telegram group where the bot is present. This is additive and
+# migrates known groups from the existing member cache without deleting data.
+db.execute("""CREATE TABLE IF NOT EXISTS bot_groups (
+    chat_id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT 'supergroup',
+    username TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    added_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+)""")
+_stamp = datetime.now(timezone.utc).isoformat()
+db.execute("""INSERT OR IGNORE INTO bot_groups(chat_id,title,type,status,added_at,last_seen)
+    SELECT chat, '', 'supergroup', 'active', COALESCE(MIN(seen), ?), COALESCE(MAX(seen), ?)
+    FROM members GROUP BY chat""", (_stamp, _stamp))
+if GROUP_ID.lstrip("-").isdigit():
+    db.execute("""INSERT OR IGNORE INTO bot_groups(chat_id,title,type,status,added_at,last_seen)
+        VALUES(?, '', 'supergroup', 'active', ?, ?)""", (int(GROUP_ID), _stamp, _stamp))
+db.commit()
 ensure_ai_tables(db)
 notion = NotionClient(auth=NOTION_KEY, notion_version="2025-09-03") if NOTION_KEY else None
 
@@ -205,9 +225,28 @@ def is_group(chat):
     return bool(chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP))
 
 
+def register_group(chat, status="active"):
+    """Upsert a group observed by the bot; never rely on a single GROUP_CHAT_ID."""
+    if not is_group(chat):
+        return
+    stamp = datetime.now(timezone.utc).isoformat()
+    db.execute("""INSERT INTO bot_groups(chat_id,title,type,username,status,added_at,last_seen)
+        VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(chat_id) DO UPDATE SET
+          title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE bot_groups.title END,
+          type=excluded.type,
+          username=CASE WHEN excluded.username<>'' THEN excluded.username ELSE bot_groups.username END,
+          status=excluded.status,
+          last_seen=excluded.last_seen""",
+        (chat.id, chat.title or "", str(chat.type), getattr(chat, "username", "") or "",
+         status, stamp, stamp))
+    db.commit()
+
+
 def save_member(chat, user):
     if not user or user.is_bot:
         return
+    register_group(chat)
     name = user.full_name or user.username or str(user.id)
     db.execute("INSERT INTO members VALUES(?,?,?,?) ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name, seen=excluded.seen",
                (chat.id, user.id, name, datetime.now(timezone.utc).isoformat()))
@@ -1912,6 +1951,37 @@ async def ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def new_group_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Auto-register the group and record users Telegram reports as joining."""
+    msg, chat = update.effective_message, update.effective_chat
+    if not msg or not is_group(chat):
+        return
+    register_group(chat)
+    bot_id = context.bot.id
+    for member in (msg.new_chat_members or []):
+        if member.id == bot_id:
+            register_group(chat, "active")
+        else:
+            save_member(chat, member)
+
+
+async def bot_membership_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Track when the bot itself is added to or removed from a group."""
+    change = update.my_chat_member
+    if not change or not is_group(change.chat):
+        return
+    new_status = change.new_chat_member
+    status = getattr(new_status, "status", "")
+    is_member = getattr(new_status, "is_member", status in ("member", "administrator", "creator"))
+    if status in ("left", "kicked") or (status == "restricted" and not is_member):
+        register_group(change.chat, "inactive")
+        db.execute("UPDATE bot_groups SET status='inactive' WHERE chat_id=?", (change.chat.id,))
+        db.commit()
+        return
+    if status in ("member", "administrator", "creator") or is_member:
+        register_group(change.chat, "active")
+
+
+async def _refresh_notion_activity_background
     """Record users Telegram reports as newly joining the group."""
     msg, chat = update.effective_message, update.effective_chat
     if not msg or not is_group(chat):
@@ -2021,7 +2091,7 @@ def main():
     app.add_handler(CommandHandler("mt2fa", mtproto_2fa))
     app.add_handler(CommandHandler("mtstatus", mtproto_status))
     app.add_handler(CommandHandler("broadcast", broadcast))
-    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, new_group_members))
+    app.add_handler(ChatMemberHandler(bot_membership_update, ChatMemberHandler.MY_CHAT_MEMBER))\n    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, new_group_members))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ai_message), group=-1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, group_activity))
     start_bridge_server()
