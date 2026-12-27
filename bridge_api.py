@@ -237,8 +237,8 @@ def import_mtproto_session():
 
 
 def start_bridge_server():
-    if not BRIDGE_KEY:
-        app.logger.warning("BRIDGE_API_KEY missing; bridge API is disabled")
+    if not BRIDGE_KEY and not os.getenv("NOVA_OWNER_ID", "").strip():
+        app.logger.warning("Bridge API and Nova Team Mini App are disabled: configure BRIDGE_API_KEY or NOVA_OWNER_ID")
         return
     port = int(os.getenv("PORT", "8080"))
     server = make_server("0.0.0.0", port, app, threaded=True)
