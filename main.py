@@ -2008,8 +2008,6 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not is_group(chat) or not user or user.is_bot:
         return
-    if GROUP_ID and group_id() != chat.id:
-        return
     save_member(chat, user)
     if AUTO_REACT:
         try:
