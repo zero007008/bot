@@ -218,7 +218,7 @@ async def admin_only(update, context):
     user, chat = update.effective_user, update.effective_chat
     if not user:
         return False
-    if user.id in ADMINS:
+    if user.id in ADMINS or user.id == int(os.getenv("NOVA_OWNER_ID", "0") or 0):
         return True
     try:
         role_row = db.execute("SELECT role FROM team_roles WHERE user_id=?", (user.id,)).fetchone()
