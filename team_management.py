@@ -197,9 +197,11 @@ def bootstrap():
             member_total = conn.execute(
                 f"SELECT COUNT(DISTINCT uid) FROM members WHERE chat IN ({marks})", scope_ids
             ).fetchone()[0]
+            # Active means the user actually sent a message in the last 30 days;
+            # a Telethon member scan must not mark every scanned member as active.
             active_total = conn.execute(
-                f"SELECT COUNT(DISTINCT uid) FROM members WHERE chat IN ({marks}) AND seen>=?",
-                [*scope_ids, cutoff]
+                f"SELECT COUNT(DISTINCT uid) FROM activity_counts WHERE chat IN ({marks}) AND day>=date('now','-30 days')",
+                scope_ids
             ).fetchone()[0]
             recent_members = [dict(r) for r in conn.execute(
                 f"""SELECT m.uid AS user_id,m.name,m.seen,m.chat AS chat_id,
