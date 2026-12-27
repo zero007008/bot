@@ -220,6 +220,12 @@ async def admin_only(update, context):
         return False
     if user.id in ADMINS:
         return True
+    try:
+        role_row = db.execute("SELECT role FROM team_roles WHERE user_id=?", (user.id,)).fetchone()
+        if role_row and role_row[0] == "Admin":
+            return True
+    except sqlite3.Error:
+        pass
     target = chat.id if is_group(chat) else group_id()
     if target:
         try:
@@ -525,6 +531,11 @@ async def post_shutdown(app):
             await task
         except asyncio.CancelledError:
             pass
+
+
+async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user:
+        await update.effective_message.reply_text(f"Your Telegram ID: {update.effective_user.id}")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1986,6 +1997,7 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     app = Application.builder().concurrent_updates(16).token(TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("myid", myid))
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("autosave", auto_save_command))
