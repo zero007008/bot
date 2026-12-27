@@ -540,19 +540,19 @@ async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
-        "Notion Group Bot is online.\\n"
-        "/help - commands\\n/notion <query> - search Notion\\n"
-        "/publish Title | content - create Notion page\\n/save - save replied message to Notion\\n"
-        "/broadcast text - send to group (reply to media to forward it)\\n"
-        "/members - export Notion member database as Excel\\n"
-        "/syncmembers - refresh member list and sync to Notion\\n"
-        "/all message - mention all group members\\n"
-        "/mtlogin +phone - connect Telegram account in private chat\\n"
-        "/mtstatus - check Telegram account connection\\n"
-        "/ask question - ask the AI\\n"
-        "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\\n"
-        "/autosave on|off - silent auto-save\\n"
-        "/activity - private activity report for admins\\n"
+        "Notion Group Bot is online.\n"
+        "/help - commands\n/notion <query> - search Notion\n"
+        "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
+        "/broadcast text - send to group (reply to media to forward it)\n"
+        "/members - export Notion member database as Excel\n"
+        "/syncmembers - refresh member list and sync to Notion\n"
+        "/all message - mention all group members\n"
+        "/mtlogin +phone - connect Telegram account in private chat\n"
+        "/mtstatus - check Telegram account connection\n"
+        "/ask question - ask the AI\n"
+        "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\n"
+        "/autosave on|off - silent auto-save\n"
+        "/activity - private activity report for admins\n"
         "/status - status"
     )
     reply_markup = None
