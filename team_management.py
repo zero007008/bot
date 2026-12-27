@@ -142,7 +142,7 @@ def team_page():
 
 @team_bp.get("/team/api/bootstrap")
 def bootstrap():
-    user, conn, failure = authorized({"Owner", "Admin", "Channel Manager", "Group Manager", "Moderator", "Member"})
+    user, conn, failure = authorized({"Owner", "Admin", "Channel Manager", "Group Manager", "Moderator"})
     if failure:
         return failure
     try:
@@ -164,7 +164,7 @@ def bootstrap():
                 pass
         tasks = [dict(r) for r in conn.execute("SELECT * FROM team_tasks ORDER BY id DESC LIMIT 8")]
         task_counts = {r["status"]: r["n"] for r in conn.execute("SELECT status,COUNT(*) n FROM team_tasks GROUP BY status")}
-        roles = [dict(r) for r in conn.execute("SELECT user_id,display_name,username,role,created_at FROM team_roles ORDER BY created_at DESC")]
+        roles = [{"user_id": OWNER_ID, "display_name": "Project Owner", "username": "", "role": "Owner", "created_at": "Protected"}] + [dict(r) for r in conn.execute("SELECT user_id,display_name,username,role,created_at FROM team_roles ORDER BY created_at DESC")]
         announcements = [dict(r) for r in conn.execute("SELECT * FROM team_announcements ORDER BY id DESC LIMIT 5")]
         logs = [dict(r) for r in conn.execute("SELECT * FROM team_audit_logs ORDER BY id DESC LIMIT 8")]
         return jsonify({"ok": True, "user": user, "role": current_role(conn, user["id"]),
