@@ -10,6 +10,8 @@ from flask import Flask, jsonify, request
 from werkzeug.serving import make_server
 
 app = Flask(__name__)
+from team_management import team_bp
+app.register_blueprint(team_bp)
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
