@@ -172,6 +172,20 @@ if "round_no" not in dice_columns:
     db.execute("ALTER TABLE dice_games ADD COLUMN round_no INTEGER NOT NULL DEFAULT 1")
 db.execute("CREATE TABLE IF NOT EXISTS music_sent (run_date TEXT NOT NULL, slot TEXT NOT NULL, song TEXT NOT NULL, PRIMARY KEY(run_date,slot))")
 db.execute("CREATE TABLE IF NOT EXISTS activity_counts (chat INTEGER NOT NULL, uid INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL, message_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat,uid,day))")
+db.execute("""CREATE TABLE IF NOT EXISTS group_mention_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    sender_uid INTEGER NOT NULL,
+    sender_name TEXT NOT NULL DEFAULT '',
+    target_uid INTEGER,
+    target_name TEXT NOT NULL DEFAULT '',
+    target_username TEXT NOT NULL DEFAULT '',
+    mention_type TEXT NOT NULL DEFAULT 'mention',
+    created_at TEXT NOT NULL
+)""")
+db.execute("CREATE INDEX IF NOT EXISTS idx_group_mentions_chat_day ON group_mention_activity(chat_id,day)")
 db.commit()
 
 # Track every Telegram group where the bot is present. This is additive and
@@ -550,6 +564,31 @@ async def music_scheduler(app):
         await send_scheduled_song(app, next_run)
 
 
+async def discover_bot_groups(app):
+    """Discover existing groups through the authorized MTProto account and verify Nova's membership."""
+    client = app.bot_data.get("mtproto_client")
+    if not client or not await client.is_user_authorized():
+        return 0
+    discovered = checked = 0
+    try:
+        async for dialog in client.iter_dialogs(limit=500):
+            if not getattr(dialog, "is_group", False):
+                continue
+            checked += 1
+            try:
+                chat = await app.bot.get_chat(dialog.id)
+                membership = await app.bot.get_chat_member(chat.id, app.bot.id)
+                if membership.status in ("member", "administrator", "creator"):
+                    register_group(chat, "active")
+                    discovered += 1
+            except Exception as exc:
+                log.debug("Skipping dialog %s during bot-group discovery: %s", dialog.id, type(exc).__name__)
+    except Exception:
+        log.exception("Existing Telegram group discovery failed")
+    log.info("Group discovery finished: %s active bot groups found among %s dialogs.", discovered, checked)
+    return discovered
+
+
 async def post_init(app):
     app.bot_data["music_scheduler_task"] = asyncio.create_task(music_scheduler(app))
     if TG_API_ID and TG_API_HASH:
@@ -562,7 +601,10 @@ async def post_init(app):
             client = TelegramClient(TG_SESSION_PATH, TG_API_ID, TG_API_HASH)
         await client.connect()
         app.bot_data["mtproto_client"] = client
-        log.info("MTProto client connected; authorized=%s", await client.is_user_authorized())
+        authorized = await client.is_user_authorized()
+        log.info("MTProto client connected; authorized=%s", authorized)
+        if authorized:
+            await discover_bot_groups(app)
     else:
         log.warning("MTProto login disabled: set TG_API_ID and TG_API_HASH in Railway Variables.")
 
@@ -592,7 +634,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
         "/broadcast text - send to group (reply to media to forward it)\n"
         "/members - export Notion member database as Excel\n"
-        "/syncmembers - refresh member list and sync to Notion\n"
+        "/syncmembers - refresh members across all connected groups\n"
         "/all message - mention all group members\n"
         "/mtlogin +phone - connect Telegram account in private chat\n"
         "/mtstatus - check Telegram account connection\n"
@@ -1300,47 +1342,76 @@ async def sync_members_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         await update.effective_message.reply_text("Admin only.")
         return
-    chat = update.effective_chat
-    target = group_id() or (chat.id if is_group(chat) else None)
-    if not target:
-        await update.effective_message.reply_text("အရင် Group ထဲမှာ /setgroup လုပ်ပါ။")
-        return
     client = context.application.bot_data.get("mtproto_client")
     if not client or not await client.is_user_authorized():
         await update.effective_message.reply_text("Telegram account login လုပ်ထားဖို့လိုပါတယ်။ /mtstatus နဲ့စစ်ပါ။")
         return
-    status_msg = await update.effective_message.reply_text("🌸 Member စာရင်းကို ရယူပြီး Notion ထဲသိမ်းနေပါတယ်…")
-    try:
-        entity = await client.get_entity(target)
-        records = []
-        async for member in client.iter_participants(entity, limit=100000):
-            if getattr(member, "bot", False) or getattr(member, "deleted", False):
-                continue
-            first = getattr(member, "first_name", None) or ""
-            last = getattr(member, "last_name", None) or ""
-            username = getattr(member, "username", None) or ""
-            name = " ".join(x for x in (first, last) if x).strip() or username or str(member.id)
-            seen_at = datetime.now(timezone.utc).isoformat()
-            db.execute(
-                "INSERT INTO members(chat,uid,name,seen) VALUES(?,?,?,?) "
-                "ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name,seen=excluded.seen",
-                (target, member.id, name, seen_at),
-            )
-            records.append({"id": member.id, "first_name": first, "last_name": last,
-                            "username": username, "seen": seen_at})
-            if len(records) % 500 == 0:
-                db.commit()
-        db.commit()
-        if not notion:
-            await status_msg.edit_text(f"Member {len(records)} ယောက်ကို local DB မှာသိမ်းပြီးပါပြီ။ NOTION_API_KEY မရှိသေးပါ။")
-            return
-        synced = await asyncio.to_thread(sync_member_records_to_notion, target, records)
-        await status_msg.edit_text(f"ပြီးပါပြီ 🌸\nMember {len(records)} ယောက်ရယူပြီး\nNotion ထဲ {synced} ယောက် sync လုပ်ပြီးပါပြီ။")
-    except FloodWaitError as exc:
-        await status_msg.edit_text(f"Telegram က {exc.seconds} စက္ကန့်စောင့်ခိုင်းနေပါတယ်။")
-    except Exception as exc:
-        log.exception("Member-only Notion sync failed")
-        await status_msg.edit_text("Member sync မအောင်မြင်ပါ: " + type(exc).__name__)
+
+    # Discover older groups, then scan every active group instead of the last /setgroup target.
+    await discover_bot_groups(context.application)
+    group_rows = db.execute(
+        "SELECT chat_id,title FROM bot_groups WHERE status='active' ORDER BY title COLLATE NOCASE"
+    ).fetchall()
+    if not group_rows and is_group(update.effective_chat):
+        register_group(update.effective_chat)
+        group_rows = [(update.effective_chat.id, update.effective_chat.title or "")]
+    if not group_rows:
+        await update.effective_message.reply_text("Nova ရှိနေတဲ့ Group မတွေ့သေးပါ။ Bot ကို Group ထဲမှာ message ပို့စေပြီး ပြန်စမ်းပါ။")
+        return
+
+    status_msg = await update.effective_message.reply_text(
+        f"🌸 Group {len(group_rows)} ခုလုံးရဲ့ member စာရင်းကို ရယူနေပါတယ်…"
+    )
+    total_members = total_synced = scanned_groups = 0
+    failures = []
+    for index, group in enumerate(group_rows, start=1):
+        target, title = int(group[0]), group[1] or str(group[0])
+        try:
+            entity = await client.get_entity(target)
+            records = []
+            async for member in client.iter_participants(entity, limit=100000):
+                if getattr(member, "bot", False) or getattr(member, "deleted", False):
+                    continue
+                first = getattr(member, "first_name", None) or ""
+                last = getattr(member, "last_name", None) or ""
+                username = getattr(member, "username", None) or ""
+                name = " ".join(x for x in (first, last) if x).strip() or username or str(member.id)
+                seen_at = datetime.now(timezone.utc).isoformat()
+                db.execute(
+                    "INSERT INTO members(chat,uid,name,seen) VALUES(?,?,?,?) "
+                    "ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name,seen=excluded.seen",
+                    (target, member.id, name, seen_at),
+                )
+                records.append({"id": member.id, "first_name": first, "last_name": last,
+                                "username": username, "seen": seen_at})
+                if len(records) % 500 == 0:
+                    db.commit()
+            db.commit()
+            total_members += len(records)
+            scanned_groups += 1
+            if notion and records:
+                try:
+                    total_synced += await asyncio.to_thread(sync_member_records_to_notion, target, records)
+                except Exception as exc:
+                    failures.append(f"{title}: Notion {type(exc).__name__}")
+                    log.exception("Notion member sync failed for group %s", target)
+        except FloodWaitError as exc:
+            failures.append(f"{title}: Telegram wait {exc.seconds}s")
+        except Exception as exc:
+            failures.append(f"{title}: {type(exc).__name__}")
+            log.exception("Member scan failed for group %s", target)
+        await status_msg.edit_text(
+            f"🌸 Group scan {index}/{len(group_rows)} ပြီးပါပြီ။\n"
+            f"အောင်မြင်: {scanned_groups} Group · Member {total_members} ယောက်"
+        )
+    summary = (
+        f"ပြီးပါပြီ 🌸\nGroup scan: {scanned_groups}/{len(group_rows)} ခု\n"
+        f"Member records: {total_members} ခု\n"
+        + (f"Notion sync: {total_synced} ခု\n" if notion else "Notion မချိတ်ထားပါ။ Local DB ထဲသိမ်းပြီးပါပြီ။\n")
+    )
+    if failures:
+        summary += "\nမအောင်မြင်/ကျော်သွားသော Group များ:\n" + "\n".join(f"• {x}" for x in failures[:8])
+    await status_msg.edit_text(summary)
 
 
 async def all_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2004,6 +2075,42 @@ async def _save_group_message_background(title: str, body: str):
         log.exception("Automatic Notion message save failed")
 
 
+def record_group_mentions(msg, chat, sender, day):
+    """Store @username and user-linked mentions from messages and captions."""
+    entities = list(msg.entities or []) + list(msg.caption_entities or [])
+    for entity in entities:
+        entity_type = str(getattr(entity, "type", ""))
+        if entity_type not in ("mention", "text_mention", "mention_name"):
+            continue
+        try:
+            mention_text = msg.parse_entity(entity) or ""
+        except Exception:
+            mention_text = ""
+        target = getattr(entity, "user", None)
+        target_uid = getattr(target, "id", None) if target else None
+        target_name = ""
+        target_username = ""
+        if target:
+            target_name = getattr(target, "full_name", "") or getattr(target, "first_name", "") or ""
+            target_username = getattr(target, "username", "") or ""
+        elif mention_text.startswith("@"):
+            target_username = mention_text[1:].strip()
+            target_name = "@" + target_username
+        created_at = msg.date
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        db.execute(
+            """INSERT INTO group_mention_activity(
+                chat_id,message_id,day,sender_uid,sender_name,target_uid,target_name,
+                target_username,mention_type,created_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (chat.id, msg.message_id, day, sender.id,
+             sender.full_name or sender.username or str(sender.id),
+             target_uid, target_name, target_username, entity_type,
+             created_at.astimezone(timezone.utc).isoformat()),
+        )
+
+
 async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not is_group(chat) or not user or user.is_bot:
@@ -2015,21 +2122,22 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as exc:
             log.debug("Reaction unavailable: %s", exc)
 
-    if not auto_save_enabled() or not notion or not MEMBERS_DATA_SOURCE_ID:
-        return
-    if (msg.text or "").startswith("/"):
+    if (msg.text or msg.caption or "").startswith("/"):
         return
 
     day = datetime.now(MUSIC_TIMEZONE).date().isoformat()
+    # Dashboard activity tracking is always on and is independent of Notion auto-save.
     db.execute(
         "INSERT INTO activity_counts(chat,uid,day,name,message_count) VALUES(?,?,?,?,1) "
         "ON CONFLICT(chat,uid,day) DO UPDATE SET name=excluded.name,message_count=activity_counts.message_count+1",
         (chat.id, user.id, day, user.full_name or user.username or "အမည်မသိ Member"),
     )
+    record_group_mentions(msg, chat, user, day)
     db.commit()
 
-    # Keep Notion Activity % fresh automatically, without sending reports to the group.
-    # Recalculate the whole group's percentages once per minute to avoid excessive API calls.
+    # Preserve the existing opt-in behavior for Notion Activity % and message copying.
+    if not auto_save_enabled() or not notion or not MEMBERS_DATA_SOURCE_ID:
+        return
     now_ts = datetime.now(timezone.utc).timestamp()
     if now_ts - last_activity_refresh.get(chat.id, 0) >= 60:
         last_activity_refresh[chat.id] = now_ts
@@ -2039,7 +2147,6 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
             name="notion-activity-refresh",
         )
 
-    # Save the message itself only when a general Notion destination is configured.
     if DATABASE_ID or DATA_SOURCE_ID or PARENT_PAGE_ID:
         body = (
             "Group: " + str(chat.title or chat.id)
