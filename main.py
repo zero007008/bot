@@ -1989,19 +1989,6 @@ async def bot_membership_update(update: Update, context: ContextTypes.DEFAULT_TY
         register_group(change.chat, "active")
 
 
-async def _refresh_notion_activity_background
-    """Record users Telegram reports as newly joining the group."""
-    msg, chat = update.effective_message, update.effective_chat
-    if not msg or not is_group(chat):
-        return
-    if GROUP_ID and group_id() != chat.id:
-        return
-    if msg.from_user:
-        save_member(chat, msg.from_user)
-    for member in (msg.new_chat_members or []):
-        save_member(chat, member)
-
-
 async def _refresh_notion_activity_background(chat_id: int, day: str):
     try:
         rows = await asyncio.to_thread(activity_snapshot, chat_id, day)
