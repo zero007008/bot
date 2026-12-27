@@ -17,7 +17,7 @@ from pathlib import Path
 from notion_client import Client as NotionClient
 from ai_service import ask_ai, ensure_ai_tables, MODEL as AI_MODEL, API_KEY as AI_API_KEY
 from bridge_api import start_bridge_server
-from telegram import Update, ReactionTypeEmoji, InputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, ReactionTypeEmoji, InputFile, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.constants import ChatType
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telethon import TelegramClient
@@ -528,23 +528,35 @@ async def post_shutdown(app):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        "Notion Group Bot is online.\n"
-        "/help - commands\n/notion <query> - search Notion\n"
-        "/publish Title | content - create Notion page\n/save - save replied message to Notion\n"
-        "/broadcast text - send to group (reply to media to forward it)\n"
-        "/members - export Notion member database as Excel\n"
-        "/syncmembers - refresh member list and sync to Notion\n"
-        "/all message - mention all group members\n"
-        "/mtlogin +phone - connect Telegram account in private chat\n"
-        "/mtstatus - check Telegram account connection\n"
-        "/ask question - ask the AI\n"
-        "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\n"
-        "/autosave on|off - silent auto-save\n"
-        "/activity - private activity report for admins\n"
+    text = (
+        "Notion Group Bot is online.\\n"
+        "/help - commands\\n/notion <query> - search Notion\\n"
+        "/publish Title | content - create Notion page\\n/save - save replied message to Notion\\n"
+        "/broadcast text - send to group (reply to media to forward it)\\n"
+        "/members - export Notion member database as Excel\\n"
+        "/syncmembers - refresh member list and sync to Notion\\n"
+        "/all message - mention all group members\\n"
+        "/mtlogin +phone - connect Telegram account in private chat\\n"
+        "/mtstatus - check Telegram account connection\\n"
+        "/ask question - ask the AI\\n"
+        "Private chat: send any text to talk with Redoom AI. In groups, mention the bot or reply to its message.\\n"
+        "/autosave on|off - silent auto-save\\n"
+        "/activity - private activity report for admins\\n"
         "/status - status"
     )
-
+    reply_markup = None
+    if update.effective_chat and update.effective_chat.type == ChatType.PRIVATE:
+        mini_app_url = os.getenv("TEAM_MINI_APP_URL", "").strip()
+        if not mini_app_url:
+            railway_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
+            if railway_domain:
+                mini_app_url = railway_domain if railway_domain.startswith("http") else "https://" + railway_domain
+                mini_app_url = mini_app_url.rstrip("/") + "/team"
+        if mini_app_url.startswith("https://"):
+            reply_markup = InlineKeyboardMarkup([[
+                InlineKeyboardButton("📊 Open Team Dashboard", web_app=WebAppInfo(url=mini_app_url))
+            ]])
+    await update.effective_message.reply_text(text, reply_markup=reply_markup)
 
 def extract_song_request(text):
     cleaned = text.strip()
