@@ -71,7 +71,21 @@ def ensure_team_schema(conn):
       added_at TEXT NOT NULL,
       last_seen TEXT NOT NULL
     );
-        CREATE INDEX IF NOT EXISTS idx_team_tasks_status ON team_tasks(status);
+    CREATE TABLE IF NOT EXISTS group_mention_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id INTEGER NOT NULL,
+      message_id INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      sender_uid INTEGER NOT NULL,
+      sender_name TEXT NOT NULL DEFAULT '',
+      target_uid INTEGER,
+      target_name TEXT NOT NULL DEFAULT '',
+      target_username TEXT NOT NULL DEFAULT '',
+      mention_type TEXT NOT NULL DEFAULT 'mention',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_mentions_chat_day ON group_mention_activity(chat_id,day);
+    CREATE INDEX IF NOT EXISTS idx_team_tasks_status ON team_tasks(status);
     CREATE INDEX IF NOT EXISTS idx_team_audit_created ON team_audit_logs(created_at);
     """)
     conn.commit()
@@ -174,7 +188,9 @@ def bootstrap():
             selected_group = selected_id
 
         member_total = active_total = activity_total = 0
+        mention_total = mention_received_total = 0
         recent_members = []
+        recent_mentions = []
         if scope_ids:
             marks = ",".join("?" for _ in scope_ids)
             cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
@@ -189,11 +205,36 @@ def bootstrap():
                 f"""SELECT m.uid AS user_id,m.name,m.seen,m.chat AS chat_id,
                     COALESCE(g.title,CAST(m.chat AS TEXT)) AS group_title
                     FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat
-                    WHERE m.chat IN ({marks}) ORDER BY m.seen DESC LIMIT 20""", scope_ids
+                    WHERE m.chat IN ({marks}) ORDER BY m.seen DESC LIMIT 50""", scope_ids
             )]
             activity_total = conn.execute(
                 f"SELECT COALESCE(SUM(message_count),0) FROM activity_counts WHERE chat IN ({marks}) AND day>=date('now','-7 days')",
                 scope_ids
+            ).fetchone()[0]
+            mention_total = conn.execute(
+                f"SELECT COUNT(*) FROM group_mention_activity WHERE chat_id IN ({marks}) AND day>=date('now','-7 days')",
+                scope_ids
+            ).fetchone()[0]
+            mention_received_total = conn.execute(
+                f"SELECT COUNT(*) FROM group_mention_activity WHERE chat_id IN ({marks}) AND target_uid IS NOT NULL AND day>=date('now','-7 days')",
+                scope_ids
+            ).fetchone()[0]
+            recent_mentions = [dict(r) for r in conn.execute(
+                f"""SELECT a.sender_uid,a.sender_name,a.target_uid,a.target_name,a.target_username,
+                    a.mention_type,a.created_at,a.chat_id,
+                    COALESCE(g.title,CAST(a.chat_id AS TEXT)) AS group_title
+                    FROM group_mention_activity a LEFT JOIN bot_groups g ON g.chat_id=a.chat_id
+                    WHERE a.chat_id IN ({marks}) AND a.day>=date('now','-7 days')
+                    ORDER BY a.created_at DESC LIMIT 20""", scope_ids
+            )]
+        for group in groups:
+            gid = int(group["chat_id"])
+            group["members_count"] = conn.execute("SELECT COUNT(*) FROM members WHERE chat=?", (gid,)).fetchone()[0]
+            group["messages_week"] = conn.execute(
+                "SELECT COALESCE(SUM(message_count),0) FROM activity_counts WHERE chat=? AND day>=date('now','-7 days')", (gid,)
+            ).fetchone()[0]
+            group["mentions_week"] = conn.execute(
+                "SELECT COUNT(*) FROM group_mention_activity WHERE chat_id=? AND day>=date('now','-7 days')", (gid,)
             ).fetchone()[0]
 
         tasks = [dict(r) for r in conn.execute("SELECT * FROM team_tasks ORDER BY id DESC LIMIT 8")]
@@ -208,52 +249,18 @@ def bootstrap():
             "groups": groups, "selected_group": selected_group,
             "stats": {
                 "groups": len(active_ids), "members": member_total, "active": active_total,
+                "messages_week": activity_total, "mentions_week": mention_total,
+                "mentions_received_week": mention_received_total,
                 "tasks_pending": task_counts.get("Pending", 0),
                 "tasks_progress": task_counts.get("In Progress", 0),
                 "tasks_done": task_counts.get("Completed", 0),
                 "announcements": conn.execute("SELECT COUNT(*) FROM team_announcements").fetchone()[0],
                 "messages_week": activity_total
             },
-            "members": recent_members, "roles": roles, "tasks": tasks,
+            "members": recent_members, "mentions": recent_mentions,
+            "roles": roles, "tasks": tasks,
             "announcements": announcements, "logs": logs
         })
-    finally:
-        conn.close()
-
-
-@team_bp.post("/team/api/roles")
-def bootstrap():
-    user, conn, failure = authorized({"Owner", "Admin", "Channel Manager", "Group Manager", "Moderator"})
-    if failure:
-        return failure
-    try:
-        chat_id = os.getenv("GROUP_CHAT_ID", "").strip()
-        if not chat_id:
-            row = conn.execute("SELECT value FROM bot_settings WHERE key='group_chat_id'").fetchone()
-            chat_id = row["value"] if row else ""
-        member_total = active_total = activity_total = 0
-        recent_members = []
-        if chat_id:
-            try:
-                member_total = conn.execute("SELECT COUNT(*) FROM members WHERE chat=?", (int(chat_id),)).fetchone()[0]
-                cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-                active_total = conn.execute("SELECT COUNT(*) FROM members WHERE chat=? AND seen>=?", (int(chat_id), cutoff)).fetchone()[0]
-                recent_members = [dict(r) for r in conn.execute(
-                    "SELECT uid AS user_id,name,seen FROM members WHERE chat=? ORDER BY seen DESC LIMIT 8", (int(chat_id),))]
-                activity_total = conn.execute("SELECT COALESCE(SUM(message_count),0) FROM activity_counts WHERE chat=? AND day>=date('now','-7 days')", (int(chat_id),)).fetchone()[0]
-            except sqlite3.Error:
-                pass
-        tasks = [dict(r) for r in conn.execute("SELECT * FROM team_tasks ORDER BY id DESC LIMIT 8")]
-        task_counts = {r["status"]: r["n"] for r in conn.execute("SELECT status,COUNT(*) n FROM team_tasks GROUP BY status")}
-        roles = [{"user_id": OWNER_ID, "display_name": "Project Owner", "username": "", "role": "Owner", "created_at": "Protected"}] + [dict(r) for r in conn.execute("SELECT user_id,display_name,username,role,created_at FROM team_roles ORDER BY created_at DESC")]
-        announcements = [dict(r) for r in conn.execute("SELECT * FROM team_announcements ORDER BY id DESC LIMIT 5")]
-        logs = [dict(r) for r in conn.execute("SELECT * FROM team_audit_logs ORDER BY id DESC LIMIT 8")]
-        return jsonify({"ok": True, "user": user, "role": current_role(conn, user["id"]),
-            "stats": {"members": member_total, "active": active_total, "tasks_pending": task_counts.get("Pending",0),
-                      "tasks_progress": task_counts.get("In Progress",0), "tasks_done": task_counts.get("Completed",0),
-                      "announcements": conn.execute("SELECT COUNT(*) FROM team_announcements").fetchone()[0],
-                      "messages_week": activity_total},
-            "members": recent_members, "roles": roles, "tasks": tasks, "announcements": announcements, "logs": logs})
     finally:
         conn.close()
 
