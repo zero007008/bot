@@ -291,20 +291,27 @@ def list_members():
             offset = max(0, int(request.args.get("offset", 0)))
         except ValueError:
             return jsonify({"ok": False, "error": "Invalid pagination values."}), 400
+        search = (request.args.get("q") or "").strip()[:100]
         if not scope_ids:
-            return jsonify({"ok": True, "members": [], "total": 0, "limit": limit, "offset": offset})
+            return jsonify({"ok": True, "members": [], "total": 0, "limit": limit, "offset": offset, "query": search})
         marks = ",".join("?" for _ in scope_ids)
+        where = f"m.chat IN ({marks})"
+        params = list(scope_ids)
+        if search:
+            where += " AND (m.name LIKE ? OR CAST(m.uid AS TEXT) LIKE ?)"
+            pattern = f"%{search}%"
+            params.extend([pattern, pattern])
         total = conn.execute(
-            f"SELECT COUNT(*) FROM members WHERE chat IN ({marks})", scope_ids
+            f"SELECT COUNT(*) FROM members m WHERE {where}", params
         ).fetchone()[0]
         rows = [dict(r) for r in conn.execute(
             f"""SELECT m.uid AS user_id,m.name,m.seen,m.chat AS chat_id,
                 COALESCE(g.title,CAST(m.chat AS TEXT)) AS group_title
                 FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat
-                WHERE m.chat IN ({marks}) ORDER BY m.seen DESC LIMIT ? OFFSET ?""",
-            [*scope_ids, limit, offset]
+                WHERE {where} ORDER BY m.seen DESC LIMIT ? OFFSET ?""",
+            [*params, limit, offset]
         )]
-        return jsonify({"ok": True, "members": rows, "total": total, "limit": limit, "offset": offset})
+        return jsonify({"ok": True, "members": rows, "total": total, "limit": limit, "offset": offset, "query": search})
     finally:
         conn.close()
 
