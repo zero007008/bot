@@ -96,7 +96,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
     <section class="card panel"><div class="panel-title"><div><strong>Latest Tasks</strong><div class="panel-sub">Team work at a glance</div></div><button class="btn ghost" onclick="navigate('tasks')">View all →</button></div><div class="activity-list" id="recentTasks"><div class="empty">No tasks created yet.</div></div></section>
    </div>
   </section>
-  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Full roster across the selected group scope. Use /syncmembers in Nova to refresh every connected group.</p></div><span class="role-tag" id="membersCountLabel">0 members</span></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>GROUP</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div><div style="display:flex;justify-content:center;padding-top:14px"><button class="btn soft" id="loadMoreMembersBtn">Load more members</button></div></div></section>
+  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Search the roster by member name or Telegram ID across all connected groups. Use /syncmembers in Nova to refresh every group.</p></div><span class="role-tag" id="membersCountLabel">0 memberships</span></div><div class="card panel"><div style="display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap"><input id="memberSearch" type="search" placeholder="Search name or Telegram ID…" autocomplete="off" oninput="searchMembers(this.value)" style="flex:1;min-width:190px;border:1px solid var(--line);border-radius:10px;padding:11px 13px;font:inherit;background:var(--white);color:var(--ink)"><button class="btn ghost" type="button" onclick="document.getElementById('memberSearch').value='';searchMembers('')">Clear</button></div><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>GROUP</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div><div style="display:flex;justify-content:center;padding-top:14px"><button class="btn soft" id="loadMoreMembersBtn">Load more members</button></div></div></section>
   <section class="view" id="view-roles"><div class="section-head"><div><h2>Admin &amp; Roles</h2><p>Only the Owner can grant or revoke elevated roles.</p></div><button class="btn" id="addRoleBtn">＋ Add Admin</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>USER</th><th>TELEGRAM ID</th><th>ROLE</th><th>ADDED</th><th>ACTION</th></tr></thead><tbody id="rolesTable"></tbody></table></div></div></section>
   <section class="view" id="view-tasks"><div class="section-head"><div><h2>Tasks</h2><p>Create and track team work.</p></div><button class="btn" id="addTaskBtn">＋ New Task</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>STATUS</th><th>CREATED</th><th>UPDATE</th></tr></thead><tbody id="tasksTable"></tbody></table></div></div></section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
@@ -106,7 +106,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 </div>
 <div class="modal-back" id="modalBack"><div class="modal" id="modal"></div></div><div class="toast" id="toast"></div>
 <script>
-const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';let memberOffset=0;let memberRows=[];let memberTotal=0;
+const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';let memberOffset=0;let memberRows=[];let memberTotal=0;let memberQuery='';let memberRequest=0;let memberSearchTimer=null;
 tg?.ready();tg?.expand();
 document.getElementById('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -153,15 +153,22 @@ function render(){
 async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true)}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
 async function loadMembers(reset=false){
  if(reset){memberOffset=0;memberRows=[]}
+ const requestId=++memberRequest;
  try{
-  const q='group_id='+encodeURIComponent(selectedGroup)+'&limit=100&offset='+memberOffset;
+  const q='group_id='+encodeURIComponent(selectedGroup)+'&limit=100&offset='+memberOffset+'&q='+encodeURIComponent(memberQuery);
   const result=await api('members?'+q);
+  if(requestId!==memberRequest)return;
   memberRows=reset?result.members:memberRows.concat(result.members);
   memberTotal=result.total;memberOffset=memberRows.length;
-  document.getElementById('membersTable').innerHTML=memberRows.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+esc(m.group_title||'—')+'</td><td>'+date(m.seen)+'</td></tr>').join('')||emptyRow(4,'No members found. Run /syncmembers in Nova to scan the full rosters.');
+  document.getElementById('membersTable').innerHTML=memberRows.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+esc(m.group_title||'—')+'</td><td>'+date(m.seen)+'</td></tr>').join('')||emptyRow(4,memberQuery?'No members match this search.':'No members found. Run /syncmembers in Nova to scan the full rosters.');
   document.getElementById('membersCountLabel').textContent=memberTotal.toLocaleString()+' memberships';
   const more=document.getElementById('loadMoreMembersBtn');more.style.display=memberOffset<memberTotal?'':'none';
- }catch(e){showToast(e.message)}
+ }catch(e){if(requestId===memberRequest)showToast(e.message)}
+}
+function searchMembers(value){
+ memberQuery=String(value||'').trim();
+ if(memberSearchTimer)clearTimeout(memberSearchTimer);
+ memberSearchTimer=setTimeout(()=>loadMembers(true),250);
 }
 document.getElementById('loadMoreMembersBtn').addEventListener('click',()=>loadMembers(false));
 function selectGroup(id){selectedGroup=String(id);loadData()}
