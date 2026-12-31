@@ -77,6 +77,40 @@ test("health endpoint responds without Telegram secrets", async () => {
   assert.deepEqual(await response.json(), { ok: true, service: "Nova Cloudflare Worker" });
 });
 
+
+test("Owner can register the Test Bot webhook using the Worker-held secrets", async () => {
+  const raw = await signedInitData("test-token");
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ ok: true, result: true }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  const db = { prepare() { return { bind() { return { async run() { return { success: true }; } }; } }; } };
+  try {
+    const response = await worker.fetch(new Request("https://nova.example/team/api/telegram/webhook/setup", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": raw, "content-type": "application/json" },
+      body: "{}",
+    }), {
+      DB: db, TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_WEBHOOK_SECRET: "safe_test_secret-123",
+      NOVA_OWNER_ID: "123456789",
+    });
+    const data = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.telegram.org/bottest-token/setWebhook");
+    assert.equal(calls[0].body.url, "https://nova.example/telegram/webhook");
+    assert.equal(calls[0].body.secret_token, "safe_test_secret-123");
+    assert.equal(calls[0].body.drop_pending_updates, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("webhook rejects requests without the configured Telegram secret", async () => {
   const response = await worker.fetch(new Request("https://nova.example/telegram/webhook", {
     method: "POST",
