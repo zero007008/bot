@@ -18,3 +18,4 @@ binding = "AI"
 
 [vars]
 AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+NOVA_OWNER_ID = "8287867336"
