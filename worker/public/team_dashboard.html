@@ -67,7 +67,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
  <div class="top-right"><span class="date" id="today"></span><div class="user-pill"><div class="avatar" id="topAvatar">N</div><div><strong id="topName" style="font-size:12px">Nova User</strong><small id="topRole" style="display:block;color:var(--muted);font-size:10px">Member</small></div></div></div></header>
  <div class="content">
   <section class="view active" id="view-dashboard">
-   <div class="section-head"><div><h2>Team Overview</h2><p>Live summary from Nova's connected database.</p></div><button class="btn soft" onclick="loadData()">↻ Refresh</button></div>
+   <div class="section-head"><div><h2>Team Overview</h2><p>Live summary from Nova's connected database.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn ghost" id="webhookInfoBtn" style="display:none">Webhook Status</button><button class="btn" id="setupWebhookBtn" style="display:none">Connect Test Bot</button><button class="btn soft" onclick="loadData()">↻ Refresh</button></div></div>
    <div class="group-toolbar">
     <div><label for="groupFilter">TELEGRAM GROUP SCOPE</label><div class="panel-sub">Automatically detected groups where Nova is a member.</div></div>
     <select id="groupFilter" aria-label="Choose Telegram group"><option value="all">All active groups</option></select>
@@ -146,10 +146,27 @@ function render(){
  document.getElementById('recentActivity').innerHTML=acts||'<div class="empty">No activity yet.</div>';
  document.getElementById('logsTable').innerHTML=data.logs.map(l=>'<tr><td>'+l.actor_id+'</td><td>'+esc(l.action)+'</td><td>'+esc(l.target)+'</td><td>'+esc(l.details)+'</td><td>'+date(l.created_at)+'</td></tr>').join('')||emptyRow(5,'No activity logs yet.');
  document.getElementById('announcementList').innerHTML=data.announcements.map(a=>'<article class="card panel"><strong>'+esc(a.title)+'</strong><p style="white-space:pre-wrap;color:var(--muted);line-height:1.6">'+esc(a.body)+'</p><div class="panel-sub">'+date(a.created_at)+'</div></article>').join('')||'<div class="card panel empty">No announcements yet.</div>';
+ document.getElementById('setupWebhookBtn').style.display=data.role==='Owner'?'':'none';
+ document.getElementById('webhookInfoBtn').style.display=data.role==='Owner'?'':'none';
  document.getElementById('addRoleBtn').style.display=data.role==='Owner'?'':'none';
  document.getElementById('addTaskBtn').style.display=['Owner','Admin','Group Manager'].includes(data.role)?'':'none';
  document.getElementById('addAnnouncementBtn').style.display=['Owner','Admin','Channel Manager'].includes(data.role)?'':'none';
 }
+async function setupTestWebhook(){
+ const button=document.getElementById('setupWebhookBtn');button.disabled=true;button.textContent='Connecting…';
+ try{const result=await api('telegram/webhook/setup','POST',{});showToast('Test Bot webhook registered: '+result.webhook_url);await checkWebhookStatus()}
+ catch(e){showToast('Webhook setup failed: '+e.message)}
+ finally{button.disabled=false;button.textContent='Connect Test Bot'}
+}
+async function checkWebhookStatus(){
+ try{const result=await api('telegram/webhook/info');const w=result.webhook;
+  if(!w.url){showToast('Telegram webhook is not registered yet.');return}
+  const issue=w.last_error_message?' · Last error: '+w.last_error_message:'';
+  showToast('Webhook active · Pending updates: '+w.pending_update_count+issue);
+ }catch(e){showToast('Webhook status failed: '+e.message)}
+}
+document.getElementById('setupWebhookBtn').addEventListener('click',setupTestWebhook);
+document.getElementById('webhookInfoBtn').addEventListener('click',checkWebhookStatus);
 async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true)}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
 async function loadMembers(reset=false){
  if(reset){memberOffset=0;memberRows=[]}
