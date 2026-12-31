@@ -20,7 +20,7 @@ Optional variables:
 - `TEAM_APP_URL`
 - `AI_MODEL` (defaults to the value in wrangler.toml)
 
-Do not copy Railway secrets into GitHub. Set secrets using Wrangler or the Cloudflare dashboard.
+Do not copy Railway secrets into GitHub. Set secrets using Wrangler or the Cloudflare dashboard.\n\nThe repository root `bot.py` is not the Mention Bot entrypoint and contains a hard-coded Telegram credential. Do not deploy that file; if the credential is active, revoke and rotate it with BotFather.
 
 ## Important migration boundaries
 
