@@ -12,7 +12,11 @@ This folder is the isolated Cloudflare Worker implementation. The legacy Railway
 
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET` (a random secret of 1–256 characters)
-- `NOVA_OWNER_ID` (the actual Nova Owner's numeric Telegram ID)
+
+Owner configuration:
+
+- `NOVA_OWNER_ID` is a non-secret numeric Telegram user ID and is configured in `wrangler.toml` under `[vars]`.
+- The configured Owner ID is the same ID used for Master Bot.
 
 Optional variables:
 
