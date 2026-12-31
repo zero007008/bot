@@ -16,7 +16,7 @@ async function signedInitData(token, authDate = Math.floor(Date.now() / 1000)) {
   params.set("auth_date", String(authDate));
   params.set("query_id", "test-query");
   params.set("user", JSON.stringify({ id: 123456789, first_name: "Test", username: "tester" }));
-  const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("\n");
+  const check = [...params.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k}=${v}`).join("\n");
   const secret = await sign(new TextEncoder().encode("WebAppData"), token);
   params.set("hash", toHex(await sign(secret, check)));
   return params.toString();
