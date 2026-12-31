@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 
 globalThis.crypto ||= webcrypto;
-const { verifyInitData } = await import("../src/index.js");
+const { default: worker, verifyInitData, saveObservedMember } = await import("../src/index.js");
 
 async function sign(keyBytes, value) {
   const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -39,4 +39,49 @@ test("rejects an expired Telegram initData payload", async () => {
   const old = Math.floor(Date.now() / 1000) - 3700;
   const result = await verifyInitData(await signedInitData("test-token", old), "test-token");
   assert.equal(result.error, "Telegram session expired. Reopen the Mini App from Nova.");
+});
+
+test("records only a non-bot member observed in a group update", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            async run() { statements.push({ sql, values }); return { success: true }; },
+          };
+        },
+      };
+    },
+  };
+  await saveObservedMember(db, { id: -100123, type: "supergroup", title: "Test Group" }, {
+    id: 777, is_bot: false, first_name: "Observed", username: "observed_user",
+  });
+  assert.equal(statements.length, 2);
+  assert.match(statements[1].sql, /INSERT INTO members/);
+  assert.equal(statements[1].values[0], -100123);
+  assert.equal(statements[1].values[1], 777);
+});
+
+test("does not record users from private chats or bot accounts", async () => {
+  let calls = 0;
+  const db = { prepare() { calls++; throw new Error("must not write"); } };
+  await saveObservedMember(db, { id: 777, type: "private" }, { id: 777, is_bot: false });
+  await saveObservedMember(db, { id: -100123, type: "supergroup" }, { id: 888, is_bot: true });
+  assert.equal(calls, 0);
+});
+
+test("health endpoint responds without Telegram secrets", async () => {
+  const response = await worker.fetch(new Request("https://nova.example/health"), {});
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, service: "Nova Cloudflare Worker" });
+});
+
+test("webhook rejects requests without the configured Telegram secret", async () => {
+  const response = await worker.fetch(new Request("https://nova.example/telegram/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ update_id: 1 }),
+  }), { TELEGRAM_WEBHOOK_SECRET: "expected" });
+  assert.equal(response.status, 401);
 });
