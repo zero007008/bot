@@ -300,6 +300,31 @@ async function teamApi(request, env, url) {
   const { user, role } = auth;
   const db = env.DB;
   const path = url.pathname;
+  if (path === "/team/api/telegram/webhook/setup" && request.method === "POST") {
+    if (role !== "owner") return json({ ok: false, error: "Only the Owner can configure the Telegram webhook." }, 403);
+    if (!env.TELEGRAM_WEBHOOK_SECRET || !/^[A-Za-z0-9_-]{1,256}$/.test(env.TELEGRAM_WEBHOOK_SECRET)) {
+      return json({ ok: false, error: "TELEGRAM_WEBHOOK_SECRET is missing or invalid. Configure a 1–256 character Telegram-compatible secret in Cloudflare." }, 503);
+    }
+    const webhookUrl = new URL("/telegram/webhook", request.url).toString();
+    const result = await telegram(env, "setWebhook", {
+      url: webhookUrl,
+      secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+      allowed_updates: ["message", "edited_message", "my_chat_member", "chat_member"],
+      drop_pending_updates: false,
+    });
+    await audit(db, user.id, "telegram_webhook_registered", "telegram_bot", "test_bot", { webhook_url: webhookUrl });
+    return json({ ok: true, webhook_url: webhookUrl, telegram_result: result });
+  }
+  if (path === "/team/api/telegram/webhook/info" && request.method === "GET") {
+    if (role !== "owner") return json({ ok: false, error: "Only the Owner can inspect the Telegram webhook." }, 403);
+    const info = await telegram(env, "getWebhookInfo", {});
+    return json({ ok: true, webhook: {
+      url: info.url || "", has_custom_certificate: Boolean(info.has_custom_certificate),
+      pending_update_count: info.pending_update_count || 0, ip_address: info.ip_address || "",
+      last_error_date: info.last_error_date || null, last_error_message: info.last_error_message || "",
+      allowed_updates: info.allowed_updates || [],
+    } });
+  }
   if (path === "/team/api/bootstrap" && request.method === "GET") {
     const activeGroups = await db.prepare("SELECT chat_id,title,type,username,status,added_at,last_seen FROM bot_groups ORDER BY status DESC,title COLLATE NOCASE").all();
     const groups = activeGroups.results || [];
