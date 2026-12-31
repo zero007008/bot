@@ -1,0 +1,23 @@
+name: Nova Worker checks
+
+on:
+  push:
+    branches:
+      - migration/cloudflare-free
+    paths:
+      - "worker/**"
+      - ".github/workflows/nova-worker-check.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check
+      - run: npm test
