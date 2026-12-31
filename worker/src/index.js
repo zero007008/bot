@@ -44,7 +44,7 @@ async function verifyInitData(raw, token) {
     const supplied = params.get("hash") || "";
     if (!supplied) return { error: "Missing Telegram signature." };
     params.delete("hash");
-    const entries = [...params.entries()].sort(([a], [b]) => a.localeCompare(b));
+    const entries = [...params.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const check = entries.map(([k, v]) => `${k}=${v}`).join("\n");
     const secret = await hmac(new TextEncoder().encode("WebAppData"), token);
     const expected = hex(await hmac(secret, check));
