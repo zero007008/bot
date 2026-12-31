@@ -186,9 +186,12 @@ async function sendMentions(env, chatId) {
 async function processCommand(env, message, chat, user, command, args) {
   const chatId = chat.id;
   if (command === "start" || command === "help") {
-    const url = env.TEAM_APP_URL || new URL("/team", env.WORKER_URL || "https://example.workers.dev").toString();
+    if (!env.TEAM_APP_URL || !/^https:\/\//i.test(env.TEAM_APP_URL)) {
+      await sendText(env, chatId, "Nova ကို စတင်အသုံးပြုနိုင်ပါပြီ။ Team Dashboard link ကို configure လုပ်ပြီးမှ ဖွင့်နိုင်ပါမယ်။");
+      return;
+    }
     await sendText(env, chatId, "မင်္ဂလာပါ။ Nova Team Dashboard ကိုဖွင့်နိုင်ပါတယ်။", {
-      reply_markup: { inline_keyboard: [[{ text: "Open Team Dashboard", web_app: { url } }]] },
+      reply_markup: { inline_keyboard: [[{ text: "Open Team Dashboard", web_app: { url: env.TEAM_APP_URL } }]] },
     });
   } else if (command === "myid") {
     await sendText(env, chatId, `Telegram ID: ${user.id}`);
