@@ -51,7 +51,7 @@ This is the recommended Android workflow when the Cloudflare Worker is already u
 
 1. Install Python in Termux and run `python -m pip install telethon httpx`.
 2. Set `TG_API_ID` and `TG_API_HASH` from your Telegram API application, or enter them when prompted.
-3. In Cloudflare Worker secrets, set `NOVA_SCAN_SECRET` to a long random value. Enter the same value only when the script prompts; never commit it.
+3. In Cloudflare Worker secrets, set `NOVA_SCAN_SECRET` to a random value of at least 32 characters. Enter the same value only when the script prompts; never commit it.
 4. Run `python termux_scan.py --group @your_group_username` (or a group ID supported by Telethon).
 5. Complete the Telegram phone/code/2FA prompts locally in Termux. The session is saved under `~/.config/nova/telethon_user.session`.
 6. The script sends signed batches of up to 100 members to Nova D1. The Dashboard member list/count then includes Telethon scan records.
