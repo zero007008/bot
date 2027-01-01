@@ -164,7 +164,7 @@ async function loadAnalytics(){
   const messages=daily.reduce((sum,row)=>sum+Number(row.messages||0),0);
   const active=new Set();
   document.getElementById('analyticsMessages').textContent=messages.toLocaleString();
-  document.getElementById('analyticsActive').textContent=top.length?groups.reduce((sum,row)=>sum+Number(row.active_members||0),0).toLocaleString():'0';
+  document.getElementById('analyticsActive').textContent=Number(result.active_members_total||0).toLocaleString();
   document.getElementById('analyticsGroups').textContent=groups.length.toLocaleString();
   document.getElementById('analyticsAverage').textContent=(messages/Math.max(1,Number(result.days||7))).toFixed(1);
   const max=Math.max(1,...daily.map(row=>Number(row.messages||0)));
