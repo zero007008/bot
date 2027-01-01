@@ -18,6 +18,7 @@ on:
     branches:
       - main
     paths:
+      - "termux_scan.py"
       - "main.py"
       - "ai_service.py"
       - "bridge_api.py"
