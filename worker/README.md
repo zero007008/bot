@@ -57,3 +57,14 @@ Run `npm test` and `npm run check` from this directory. Deploy only after secret
 - The scanner requires repository Actions secrets TG_API_ID, TG_API_HASH, TG_SESSION_STRING, and NOVA_SCAN_SECRET. Never commit these values or print them in logs.
 - TG_SESSION_STRING is a Telethon StringSession exported locally from the already-authorized Termux SQLite session. Add it directly to GitHub Actions secrets; never send it in chat.
 - The Telegram user account must remain a member of every target group and retain participant visibility. Bot API token rotation does not change the user session.
+
+### One-time local setup
+
+1. Update the local repository and run: python export_telethon_session.py
+2. The script writes a private file at ~/.config/nova/github_actions_secrets.txt (mode 0600); it does not print the session.
+3. Add the four values from that local file as repository Actions secrets at https://github.com/zero007008/bot/settings/secrets/actions/new:
+   - TG_API_ID
+   - TG_API_HASH
+   - TG_SESSION_STRING
+   - NOVA_SCAN_SECRET
+4. Do not send the file or any of its values to ChatGPT, Telegram, or a commit. The session string grants access to the Telegram user account.
