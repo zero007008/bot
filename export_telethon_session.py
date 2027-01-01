@@ -31,18 +31,23 @@ async def main():
         value = StringSession.save(client.session)
         if not value:
             raise SystemExit("Telethon did not produce a StringSession.")
-        output = config_dir / "github_actions_session.txt"
+        output = config_dir / "github_actions_secrets.txt"
+        secret_lines = [
+            "TG_API_ID=" + str(config["TG_API_ID"]),
+            "TG_API_HASH=" + str(config["TG_API_HASH"]),
+            "TG_SESSION_STRING=" + value,
+            "NOVA_SCAN_SECRET=" + str(config["NOVA_SCAN_SECRET"]),
+        ]
         temporary = output.with_suffix(".tmp")
         fd = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(value)
-            handle.write("\n")
+            handle.write("\n".join(secret_lines) + "\n")
         os.chmod(temporary, 0o600)
         os.replace(temporary, output)
         os.chmod(output, 0o600)
         print("Session export complete.")
         print(f"Private local file: {output}")
-        print("Copy its contents directly into GitHub Actions secret TG_SESSION_STRING.")
+        print("Copy each value into the matching GitHub Actions repository secret.")
         print("Never paste the session string into ChatGPT, Telegram, or a GitHub commit.")
     finally:
         await client.disconnect()
