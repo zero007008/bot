@@ -48,6 +48,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
+      - run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm test
