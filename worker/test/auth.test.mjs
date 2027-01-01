@@ -173,3 +173,64 @@ test("signed scan client can retrieve bot-registered groups automatically", asyn
   assert.equal(data.groups.length, 1);
   assert.equal(data.groups[0].chat_id, -100555);
 });
+
+async function signedScanRequest(path, payload, secret) {
+  const body = JSON.stringify(payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + body)));
+  return new Request("https://nova.example" + path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Nova-Scan-Timestamp": timestamp,
+      "X-Nova-Scan-Signature": toHex(digest),
+    },
+    body,
+  });
+}
+
+test("signed scanner receives only pending queued groups", async () => {
+  const secret = "test-nova-scan-secret-with-more-than-32-chars";
+  const db = {
+    prepare(sql) {
+      assert.match(sql, /FROM bot_settings q JOIN bot_groups g/);
+      return { async all() { return { results: [{
+        key: "mtproto_scan:-100555",
+        value: JSON.stringify({ status: "pending", next_attempt_at: new Date(Date.now() - 1000).toISOString() }),
+        chat_id: -100555, title: "Queued Group", type: "supergroup", username: "queued_group",
+      }] }; } };
+    },
+  };
+  const request = await signedScanRequest("/bridge/mtproto-scan/pending", {}, secret);
+  const response = await worker.fetch(request, { DB: db, NOVA_SCAN_SECRET: secret });
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.groups.length, 1);
+  assert.equal(data.groups[0].chat_id, -100555);
+});
+
+test("successful scan result removes its queue row", async () => {
+  const secret = "test-nova-scan-secret-with-more-than-32-chars";
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      if (sql.startsWith("SELECT value FROM bot_settings")) {
+        return { bind(key) { return { async first() { return { value: JSON.stringify({ status: "pending", attempts: 0 }) }; } }; } };
+      }
+      if (sql.startsWith("DELETE FROM bot_settings")) {
+        return { bind(key) { return { async run() { calls.push({ sql, key }); return { success: true }; } }; } };
+      }
+      throw new Error("Unexpected SQL: " + sql);
+    },
+  };
+  const request = await signedScanRequest("/bridge/mtproto-scan/result", {
+    group_id: -100555, success: true, error: "",
+  }, secret);
+  const response = await worker.fetch(request, { DB: db, NOVA_SCAN_SECRET: secret });
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.completed, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].key, "mtproto_scan:-100555");
+});
