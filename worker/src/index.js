@@ -97,7 +97,8 @@ async function enqueueMtprotoScan(db, chatId, stamp = now()) {
     requested_at: stamp,
     next_attempt_at: stamp,
   });
-  await db.prepare("INSERT OR IGNORE INTO bot_settings(key,value,updated_at) VALUES(?,?,?)")
+  await db.prepare(`INSERT INTO bot_settings(key,value,updated_at) VALUES(?,?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`)
     .bind(key, value, stamp).run();
 }
 async function upsertGroup(db, chat, status = "active") {
