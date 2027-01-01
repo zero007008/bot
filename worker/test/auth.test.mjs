@@ -45,6 +45,9 @@ test("records only a non-bot member observed in a group update", async () => {
   const statements = [];
   const db = {
     prepare(sql) {
+      if (sql.startsWith("SELECT status FROM bot_groups")) {
+        return { bind() { return { async first() { return null; } }; } };
+      }
       return {
         bind(...values) {
           return {
@@ -57,10 +60,11 @@ test("records only a non-bot member observed in a group update", async () => {
   await saveObservedMember(db, { id: -100123, type: "supergroup", title: "Test Group" }, {
     id: 777, is_bot: false, first_name: "Observed", username: "observed_user",
   });
-  assert.equal(statements.length, 2);
-  assert.match(statements[1].sql, /INSERT INTO members/);
-  assert.equal(statements[1].values[0], -100123);
-  assert.equal(statements[1].values[1], 777);
+  assert.equal(statements.length, 3);
+  assert.match(statements[1].sql, /INSERT INTO bot_settings/);
+  assert.match(statements[2].sql, /INSERT INTO members/);
+  assert.equal(statements[2].values[0], -100123);
+  assert.equal(statements[2].values[1], 777);
 });
 
 test("does not record users from private chats or bot accounts", async () => {
@@ -125,6 +129,9 @@ test("registers a group automatically when Telegram reports the bot was added", 
   const statements = [];
   const db = {
     prepare(sql) {
+      if (sql.startsWith("SELECT status FROM bot_groups")) {
+        return { bind() { return { async first() { return null; } }; } };
+      }
       return { bind(...values) { return { async run() { statements.push({ sql, values }); return { success: true }; } }; } };
     },
   };
@@ -135,8 +142,9 @@ test("registers a group automatically when Telegram reports the bot was added", 
       new_chat_member: { status: "member" },
     },
   });
-  assert.equal(statements.length, 1);
+  assert.equal(statements.length, 2);
   assert.match(statements[0].sql, /INSERT INTO bot_groups/);
+  assert.match(statements[1].sql, /INSERT OR IGNORE INTO bot_settings/);
   assert.equal(statements[0].values[0], -100555);
   assert.equal(statements[0].values[1], "Auto Discovered");
   assert.equal(statements[0].values[4], "active");
