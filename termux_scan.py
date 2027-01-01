@@ -35,8 +35,10 @@ def signed_headers(secret: str, body: str) -> dict:
 
 
 def bot_api_chat_id(entity) -> int:
-    if isinstance(entity, Channel):
+    if isinstance(entity, Channel) and getattr(entity, "megagroup", False):
         return int(f"-100{entity.id}")
+    if isinstance(entity, Channel):
+        raise ValueError("Broadcast Channel ကို မဟုတ်ဘဲ Group/Supergroup ကို ရွေးပါ။")
     if isinstance(entity, Chat):
         return -int(entity.id)
     raise ValueError("ဒီ Telegram entity က Group/Supergroup မဟုတ်ပါ။")
@@ -67,7 +69,15 @@ async def scan(args) -> None:
         raise SystemExit("TG_API_ID, TG_API_HASH နဲ့ NOVA_SCAN_SECRET လိုအပ်ပါတယ်။")
     api_id = int(api_id_raw)
     session_dir = Path(os.getenv("NOVA_SESSION_DIR", str(Path.home() / ".config" / "nova")))
-    session_dir.mkdir(parents=True, exist_ok=True)\n    try:\n        session_dir.chmod(0o700)\n    except OSError:\n        pass
+    session_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        session_dir.chmod(0o700)
+    except OSError:
+        pass
+    try:
+        session_dir.chmod(0o700)
+    except OSError:
+        pass
     session_path = session_dir / "telethon_user"
     client = TelegramClient(str(session_path), api_id, api_hash)
     scan_id = str(uuid.uuid4())
@@ -112,6 +122,12 @@ async def scan(args) -> None:
         raise
     finally:
         await client.disconnect()
+        session_file = Path(str(session_path) + ".session")
+        if session_file.exists():
+            try:
+                session_file.chmod(0o600)
+            except OSError:
+                pass
 
 
 async def send_batch(http, worker_url, secret, group, members, scan_id):
