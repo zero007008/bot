@@ -100,7 +100,13 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
   <section class="view" id="view-roles"><div class="section-head"><div><h2>Admin &amp; Roles</h2><p>Only the Owner can grant or revoke elevated roles.</p></div><button class="btn" id="addRoleBtn">＋ Add Admin</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>USER</th><th>TELEGRAM ID</th><th>ROLE</th><th>ADDED</th><th>ACTION</th></tr></thead><tbody id="rolesTable"></tbody></table></div></div></section>
   <section class="view" id="view-tasks"><div class="section-head"><div><h2>Tasks</h2><p>Create and track team work.</p></div><button class="btn" id="addTaskBtn">＋ New Task</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>STATUS</th><th>CREATED</th><th>UPDATE</th></tr></thead><tbody id="tasksTable"></tbody></table></div></div></section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
-  <section class="view" id="view-activity"><div class="section-head"><div><h2>Activity Logs</h2><p>Audit trail for administrative actions.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>ACTOR ID</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody id="logsTable"></tbody></table></div></div></section>
+  <section class="view" id="view-activity">
+  <div class="section-head"><div><h2>Activity Analytics</h2><p>Member engagement and message trends for the selected group scope.</p></div><div style="display:flex;gap:8px;align-items:center"><select id="analyticsDays" aria-label="Analytics period" onchange="loadAnalytics()" style="border:1px solid var(--line);border-radius:9px;padding:9px;background:white"><option value="7">7 days</option><option value="30">30 days</option></select><button class="btn soft" onclick="loadAnalytics()">Refresh</button></div></div>
+  <div class="stats"><article class="card stat"><div><div class="stat-label">Messages in period</div><div class="stat-value" id="analyticsMessages">0</div><span class="trend">Selected scope</span></div><div class="stat-icon">✉</div></article><article class="card stat"><div><div class="stat-label">Active members</div><div class="stat-value" id="analyticsActive">0</div><span class="trend">Unique members</span></div><div class="stat-icon">♙</div></article><article class="card stat"><div><div class="stat-label">Groups included</div><div class="stat-value" id="analyticsGroups">0</div><span class="trend">Active groups</span></div><div class="stat-icon">▦</div></article><article class="card stat"><div><div class="stat-label">Average messages/day</div><div class="stat-value" id="analyticsAverage">0</div><span class="trend">Period average</span></div><div class="stat-icon">↗</div></article></div>
+  <div class="grid-main"><section class="card panel"><div class="panel-title"><strong>Daily messages</strong><span class="panel-sub">Messages per day</span></div><div id="analyticsChart" class="chart"></div></section><section class="card panel"><div class="panel-title"><strong>Top active members</strong><span class="panel-sub">By message count</span></div><div class="table-wrap"><table><thead><tr><th>MEMBER</th><th>MESSAGES</th><th>ACTIVE DAYS</th></tr></thead><tbody id="analyticsTop"></tbody></table></div></section></div>
+  <section class="card panel" style="margin-bottom:14px"><div class="panel-title"><strong>Group comparison</strong><span class="panel-sub">Engagement by group</span></div><div class="table-wrap"><table><thead><tr><th>GROUP</th><th>MESSAGES</th><th>ACTIVE MEMBERS</th></tr></thead><tbody id="analyticsGroupRows"></tbody></table></div></section>
+  <div class="section-head"><div><h2>Administrative Audit Logs</h2><p>Audit trail for administrative actions.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>ACTOR ID</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody id="logsTable"></tbody></table></div></div>
+ </section>
  </div>
 </main>
 </div>
@@ -113,7 +119,7 @@ function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function date(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?'—':d.toLocaleString()}
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2600)}
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
-function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
+function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Analytics'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true);if(view==='activity')loadAnalytics()}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
 document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
 function emptyRow(cols,msg){return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>'}
@@ -150,6 +156,23 @@ function render(){
  document.getElementById('addTaskBtn').style.display=['Owner','Admin','Group Manager'].includes(data.role)?'':'none';
  document.getElementById('addAnnouncementBtn').style.display=['Owner','Admin','Channel Manager'].includes(data.role)?'':'none';
 }
+async function loadAnalytics(){
+ try{
+  const days=document.getElementById('analyticsDays').value||'7';
+  const result=await api('analytics?group_id='+encodeURIComponent(selectedGroup)+'&days='+encodeURIComponent(days));
+  const daily=result.daily||[],top=result.top_members||[],groups=result.groups||[];
+  const messages=daily.reduce((sum,row)=>sum+Number(row.messages||0),0);
+  const active=new Set();
+  document.getElementById('analyticsMessages').textContent=messages.toLocaleString();
+  document.getElementById('analyticsActive').textContent=top.length?groups.reduce((sum,row)=>sum+Number(row.active_members||0),0).toLocaleString():'0';
+  document.getElementById('analyticsGroups').textContent=groups.length.toLocaleString();
+  document.getElementById('analyticsAverage').textContent=(messages/Math.max(1,Number(result.days||7))).toFixed(1);
+  const max=Math.max(1,...daily.map(row=>Number(row.messages||0)));
+  document.getElementById('analyticsChart').innerHTML=daily.map(row=>'<div class="bar-wrap"><div class="bar" title="'+Number(row.messages||0)+' messages" style="height:'+Math.max(3,Number(row.messages||0)/max*100)+'%"></div><div class="bar-label">'+esc(String(row.day||'').slice(5))+'</div></div>').join('')||'<div class="empty">No activity recorded in this period.</div>';
+  document.getElementById('analyticsTop').innerHTML=top.map(row=>'<tr><td><strong>'+esc(row.name||row.user_id)+'</strong><div class="panel-sub">ID '+row.user_id+'</div></td><td>'+Number(row.messages||0).toLocaleString()+'</td><td>'+Number(row.active_days||0)+'</td></tr>').join('')||emptyRow(3,'No active members in this period.');
+  document.getElementById('analyticsGroupRows').innerHTML=groups.map(row=>'<tr><td><strong>'+esc(row.title||row.chat_id)+'</strong></td><td>'+Number(row.messages||0).toLocaleString()+'</td><td>'+Number(row.active_members||0).toLocaleString()+'</td></tr>').join('')||emptyRow(3,'No active groups found.');
+ }catch(error){showToast(error.message)}
+}
 async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true)}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
 async function loadMembers(reset=false){
  if(reset){memberOffset=0;memberRows=[]}
@@ -171,7 +194,7 @@ function searchMembers(value){
  memberSearchTimer=setTimeout(()=>loadMembers(true),250);
 }
 document.getElementById('loadMoreMembersBtn').addEventListener('click',()=>loadMembers(false));
-function selectGroup(id){selectedGroup=String(id);loadData()}
+function selectGroup(id){selectedGroup=String(id);loadData();if(currentView==='activity')loadAnalytics()}
 document.getElementById('groupFilter').addEventListener('change',e=>{selectedGroup=e.target.value;loadData()});
 async function revokeRole(id){if(!confirm('Revoke elevated role for Telegram ID '+id+'?'))return;try{await api('roles/'+id,'DELETE');showToast('Role revoked.');await loadData()}catch(e){showToast(e.message)}}
 async function changeTask(id,status){try{await api('tasks/'+id,'PATCH',{status});showToast('Task updated.');await loadData()}catch(e){showToast(e.message)}}
