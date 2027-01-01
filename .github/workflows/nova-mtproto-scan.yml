@@ -1,0 +1,39 @@
+name: Nova automatic MTProto scans
+
+on:
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-mtproto-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out Nova
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Process one queued group
+        env:
+          TG_API_ID: \${{ secrets.TG_API_ID }}
+          TG_API_HASH: \${{ secrets.TG_API_HASH }}
+          TG_SESSION_STRING: \${{ secrets.TG_SESSION_STRING }}
+          NOVA_SCAN_SECRET: \${{ secrets.NOVA_SCAN_SECRET }}
+          NOVA_WORKER_URL: https://nova-team.yoko80415.workers.dev
+        run: |
+          if [ -z "$TG_SESSION_STRING" ] || [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$NOVA_SCAN_SECRET" ]; then
+            echo "Scanner is paused: add TG_API_ID, TG_API_HASH, TG_SESSION_STRING and NOVA_SCAN_SECRET in repository Actions secrets."
+            exit 0
+          fi
+          python -m pip install --disable-pip-version-check "telethon>=1.42,<2" "httpx>=0.27,<1"
+          python github_scan.py
