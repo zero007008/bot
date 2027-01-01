@@ -60,6 +60,66 @@ def telethon_group_record(entity) -> dict:
     }
 
 
+def load_scan_config() -> dict:
+    """Load API credentials from a private local config; prompt and persist once."""
+    config_path = Path(
+        os.getenv("NOVA_CONFIG_PATH", str(Path.home() / ".config" / "nova" / "config.json"))
+    )
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        config_path.parent.chmod(0o700)
+    except OSError:
+        pass
+
+    if config_path.exists():
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                raise ValueError("config root must be an object")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Nova local config cannot be read ({config_path}). Keep a backup and repair this file; do not delete the Telegram session."
+            ) from exc
+    else:
+        config = {}
+
+    prompts = (
+        ("TG_API_ID", "TG_API_ID: ", False),
+        ("TG_API_HASH", "TG_API_HASH (hidden): ", True),
+        ("NOVA_SCAN_SECRET", "NOVA_SCAN_SECRET (hidden): ", True),
+    )
+    for key, prompt, hidden in prompts:
+        value = os.getenv(key) or config.get(key)
+        if not value:
+            value = getpass.getpass(prompt) if hidden else input(prompt).strip()
+        value = str(value).strip()
+        if not value:
+            raise RuntimeError(f"{key} မထည့်ရသေးပါ။ ပြန်စမ်းပါ။")
+        config[key] = value
+
+    if not str(config["TG_API_ID"]).isdigit() or len(config["NOVA_SCAN_SECRET"]) < 32:
+        raise RuntimeError("TG_API_ID မှန်ကန်ရမယ်၊ NOVA_SCAN_SECRET က အနည်းဆုံး 32 characters ရှိရမယ်။")
+
+    # Write atomically and restrict access to this Android app user only.
+    temp_path = config_path.with_suffix(config_path.suffix + ".tmp")
+    fd = os.open(str(temp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(config, handle, ensure_ascii=False)
+            handle.write("\\n")
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, config_path)
+        os.chmod(config_path, 0o600)
+    except Exception:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    print(f"Nova API config saved securely: {config_path}")
+    return config
+
+
 async def login(client: TelegramClient) -> None:
     """Log in once, explicitly preserving Telegram's one-time code hash.
 
@@ -185,12 +245,11 @@ async def scan_one_group(client, http, worker_url, secret, entity, record):
 
 
 async def scan(args) -> None:
-    api_id_raw = os.getenv("TG_API_ID") or input("TG_API_ID: ").strip()
-    api_hash = os.getenv("TG_API_HASH") or getpass.getpass("TG_API_HASH (hidden): ")
-    scan_secret = os.getenv("NOVA_SCAN_SECRET") or getpass.getpass("NOVA_SCAN_SECRET (hidden): ")
+    config = load_scan_config()
+    api_id_raw = config["TG_API_ID"]
+    api_hash = config["TG_API_HASH"]
+    scan_secret = config["NOVA_SCAN_SECRET"]
     worker_url = (os.getenv("NOVA_WORKER_URL") or args.worker).rstrip("/")
-    if not api_id_raw.isdigit() or not api_hash or len(scan_secret) < 32:
-        raise SystemExit("TG_API_ID, TG_API_HASH and a 32+ character NOVA_SCAN_SECRET are required.")
 
     session_dir = Path(os.getenv("NOVA_SESSION_DIR", str(Path.home() / ".config" / "nova")))
     session_dir.mkdir(parents=True, exist_ok=True)
