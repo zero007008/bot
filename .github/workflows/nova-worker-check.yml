@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - migration/cloudflare-free
+      - fix/telethon-login-no-2fa-20270101
     paths:
       - "termux_scan.py"
       - "tests/**"
