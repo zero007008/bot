@@ -6,7 +6,8 @@ on:
       - main
       - migration/cloudflare-free
     paths:
-      - "termux_scan.py"\n      - "main.py"
+      - "termux_scan.py"
+      - "main.py"
       - "ai_service.py"
       - "bridge_api.py"
       - "team_management.py"
