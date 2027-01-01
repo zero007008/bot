@@ -144,7 +144,7 @@ test("registers a group automatically when Telegram reports the bot was added", 
   });
   assert.equal(statements.length, 2);
   assert.match(statements[0].sql, /INSERT INTO bot_groups/);
-  assert.match(statements[1].sql, /INSERT OR IGNORE INTO bot_settings/);
+  assert.match(statements[1].sql, /INSERT INTO bot_settings/);
   assert.equal(statements[0].values[0], -100555);
   assert.equal(statements[0].values[1], "Auto Discovered");
   assert.equal(statements[0].values[4], "active");
