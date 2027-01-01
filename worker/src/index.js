@@ -89,7 +89,19 @@ async function telegram(env, method, payload = {}) {
 async function sendText(env, chatId, text, extra = {}) {
   return telegram(env, "sendMessage", { chat_id: chatId, text: String(text).slice(0, 4096), ...extra });
 }
+async function enqueueMtprotoScan(db, chatId, stamp = now()) {
+  const key = "mtproto_scan:" + String(chatId);
+  const value = JSON.stringify({
+    status: "pending",
+    attempts: 0,
+    requested_at: stamp,
+    next_attempt_at: stamp,
+  });
+  await db.prepare("INSERT OR IGNORE INTO bot_settings(key,value,updated_at) VALUES(?,?,?)")
+    .bind(key, value, stamp).run();
+}
 async function upsertGroup(db, chat, status = "active") {
+  const existing = await db.prepare("SELECT status FROM bot_groups WHERE chat_id=?").bind(chat.id).first();
   const stamp = now();
   await db.prepare(`INSERT INTO bot_groups(chat_id,title,type,username,status,added_at,last_seen)
     VALUES(?,?,?,?,?,?,?)
@@ -99,6 +111,9 @@ async function upsertGroup(db, chat, status = "active") {
       username=CASE WHEN excluded.username<>'' THEN excluded.username ELSE bot_groups.username END,
       status=excluded.status,last_seen=excluded.last_seen`)
     .bind(chat.id, chat.title || "", chat.type || "supergroup", chat.username || "", status, stamp, stamp).run();
+  if (status === "active" && (!existing || existing.status !== "active")) {
+    await enqueueMtprotoScan(db, chat.id, stamp);
+  }
 }
 async function saveObservedMember(db, chat, user) {
   if (!isGroup(chat) || !user || user.is_bot || !Number(user.id)) return;
@@ -481,6 +496,68 @@ async function listBotScanGroups(request, env) {
   return json({ ok: true, groups: result.results || [] });
 }
 
+async function listPendingMtprotoScans(request, env) {
+  const rawBody = await request.text();
+  if (rawBody.length > 2000) return json({ ok: false, error: "Request is too large." }, 413);
+  if (!(await verifyScanRequest(request, env, rawBody))) return json({ ok: false, error: "Unauthorized scan request." }, 401);
+  try { JSON.parse(rawBody || "{}"); } catch { return json({ ok: false, error: "Invalid JSON body." }, 400); }
+  const rows = (await env.DB.prepare(`SELECT q.key,q.value,g.chat_id,g.title,g.type,g.username
+    FROM bot_settings q JOIN bot_groups g
+      ON q.key='mtproto_scan:' || CAST(g.chat_id AS TEXT)
+    WHERE q.key LIKE 'mtproto_scan:%' AND g.status='active'
+    ORDER BY q.updated_at ASC LIMIT 20`).all()).results || [];
+  const groups = [];
+  for (const row of rows) {
+    let state;
+    try { state = JSON.parse(row.value || "{}"); } catch { continue; }
+    if (state.status !== "pending") continue;
+    const retryAt = Date.parse(state.next_attempt_at || "");
+    if (Number.isFinite(retryAt) && retryAt > Date.now()) continue;
+    groups.push({
+      chat_id: Number(row.chat_id),
+      title: row.title || "",
+      type: row.type || "supergroup",
+      username: row.username || "",
+    });
+  }
+  return json({ ok: true, groups: groups.slice(0, 1) });
+}
+
+async function recordMtprotoScanResult(request, env) {
+  const rawBody = await request.text();
+  if (rawBody.length > 4000) return json({ ok: false, error: "Request is too large." }, 413);
+  if (!(await verifyScanRequest(request, env, rawBody))) return json({ ok: false, error: "Unauthorized scan request." }, 401);
+  let payload;
+  try { payload = JSON.parse(rawBody); } catch { return json({ ok: false, error: "Invalid JSON body." }, 400); }
+  const chatId = Number(payload.group_id);
+  if (!Number.isSafeInteger(chatId) || chatId >= 0 || typeof payload.success !== "boolean") {
+    return json({ ok: false, error: "Invalid scan result." }, 400);
+  }
+  const key = "mtproto_scan:" + String(chatId);
+  const row = await env.DB.prepare("SELECT value FROM bot_settings WHERE key=?").bind(key).first();
+  if (!row) return json({ ok: false, error: "No queued scan exists for this group." }, 404);
+  if (payload.success) {
+    await env.DB.prepare("DELETE FROM bot_settings WHERE key=?").bind(key).run();
+    return json({ ok: true, completed: true, group_id: chatId });
+  }
+  let previous = {};
+  try { previous = JSON.parse(row.value || "{}"); } catch {}
+  const attempts = Math.max(0, Number(previous.attempts) || 0) + 1;
+  const backoffHours = [1, 6, 24][Math.min(attempts - 1, 2)];
+  const nextAttempt = new Date(Date.now() + backoffHours * 60 * 60 * 1000).toISOString();
+  const stamp = now();
+  const state = JSON.stringify({
+    status: "pending",
+    attempts,
+    requested_at: previous.requested_at || stamp,
+    next_attempt_at: nextAttempt,
+    last_error: clean(payload.error, 500),
+  });
+  await env.DB.prepare("UPDATE bot_settings SET value=?,updated_at=? WHERE key=?")
+    .bind(state, stamp, key).run();
+  return json({ ok: true, completed: false, group_id: chatId, attempts, retry_after: nextAttempt });
+}
+
 async function receiveMtprotoScan(request, env) {
   const rawBody = await request.text();
   if (rawBody.length > 900000) return json({ ok: false, error: "Scan batch is too large." }, 413);
@@ -551,6 +628,14 @@ export default {
     if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan/groups") {
       try { return await listBotScanGroups(request, env); }
       catch { return json({ ok: false, error: "Bot group list could not be loaded." }, 500); }
+    }
+    if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan/pending") {
+      try { return await listPendingMtprotoScans(request, env); }
+      catch { return json({ ok: false, error: "Pending MTProto scans could not be loaded." }, 500); }
+    }
+    if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan/result") {
+      try { return await recordMtprotoScanResult(request, env); }
+      catch { return json({ ok: false, error: "MTProto scan result could not be saved." }, 500); }
     }
     if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan") {
       try { return await receiveMtprotoScan(request, env); }
