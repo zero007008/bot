@@ -46,3 +46,14 @@ Run `npm test` and `npm run check` from this directory. Deploy only after secret
 - `POST /bridge/mtproto-scan/groups` returns active bot-registered groups only after the same timestamped HMAC authentication used by the scan-ingest endpoint.
 - Termux scanner reads that list automatically. It does not ask the user to type group usernames or select groups.
 - Full participant enumeration still requires the Telethon user account to be a member of each target group and to have access. The Bot API cannot enumerate every member by itself.
+
+## Automatic MTProto scanning (GitHub Actions)
+
+- github_scan.py runs from the public repository's standard GitHub-hosted runner; it does not require a persistent paid server.
+- .github/workflows/nova-mtproto-scan.yml checks the D1-backed scan queue every 10 minutes and processes at most one group per run. It also supports manual dispatch.
+- A group is queued when Nova first observes the bot being added or re-added. Existing active groups can be seeded into the queue once using the documented D1 insert.
+- Queue state is stored in existing bot_settings rows with keys mtproto_scan:<chat_id>; no new D1 table or migration is required.
+- Successful scans delete their queue row. Failed scans remain queued with 1h, 6h, then 24h retry backoff.
+- The scanner requires repository Actions secrets TG_API_ID, TG_API_HASH, TG_SESSION_STRING, and NOVA_SCAN_SECRET. Never commit these values or print them in logs.
+- TG_SESSION_STRING is a Telethon StringSession exported locally from the already-authorized Termux SQLite session. Add it directly to GitHub Actions secrets; never send it in chat.
+- The Telegram user account must remain a member of every target group and retain participant visibility. Bot API token rotation does not change the user session.
