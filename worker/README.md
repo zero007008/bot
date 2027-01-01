@@ -37,3 +37,12 @@ Do not copy Railway secrets into GitHub. Set secrets using Wrangler or the Cloud
 ## Local checks
 
 Run `npm test` and `npm run check` from this directory. Deploy only after secrets and test-bot setup are ready.
+
+
+## Automatic bot-group discovery and full scans
+
+- The webhook stores a group automatically when Telegram sends `my_chat_member` after the bot is added, and refreshes its metadata when the bot receives group messages.
+- The webhook setup endpoint subscribes to `my_chat_member`; existing groups that predate this webhook may only appear after Telegram delivers a new update from that group.
+- `POST /bridge/mtproto-scan/groups` returns active bot-registered groups only after the same timestamped HMAC authentication used by the scan-ingest endpoint.
+- Termux scanner reads that list automatically. It does not ask the user to type group usernames or select groups.
+- Full participant enumeration still requires the Telethon user account to be a member of each target group and to have access. The Bot API cannot enumerate every member by itself.
