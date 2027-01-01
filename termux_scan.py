@@ -106,7 +106,7 @@ def load_scan_config() -> dict:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(config, handle, ensure_ascii=False)
-            handle.write("\\n")
+            handle.write("\n")
         os.chmod(temp_path, 0o600)
         os.replace(temp_path, config_path)
         os.chmod(config_path, 0o600)
