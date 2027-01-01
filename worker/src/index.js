@@ -462,7 +462,7 @@ async function verifyScanRequest(request, env, rawBody) {
   const secret = String(env.NOVA_SCAN_SECRET || "");
   const timestamp = request.headers.get("X-Nova-Scan-Timestamp") || "";
   const signature = (request.headers.get("X-Nova-Scan-Signature") || "").toLowerCase();
-  if (!secret || !/^\\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) return false;
+  if (!secret || !/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) return false;
   const age = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
   if (age > 300) return false;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
