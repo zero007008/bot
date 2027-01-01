@@ -18,7 +18,14 @@ from pathlib import Path
 
 import httpx
 from telethon import TelegramClient
-from telethon.errors import FloodWaitError, SessionPasswordNeededError
+from telethon.errors import (
+    FloodWaitError,
+    PasswordHashInvalidError,
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
+    SessionPasswordNeededError,
+)
 from telethon.tl.types import Channel, Chat
 
 DEFAULT_WORKER = "https://nova-team.yoko80415.workers.dev"
@@ -54,18 +61,56 @@ def telethon_group_record(entity) -> dict:
 
 
 async def login(client: TelegramClient) -> None:
+    """Log in once, explicitly preserving Telegram's one-time code hash.
+
+    A 2FA password is requested only when Telegram explicitly says that the
+    account has two-step verification enabled. An empty password is never
+    submitted to Telethon because that produces a misleading ValueError.
+    """
     await client.connect()
     if await client.is_user_authorized():
         print("Telegram User Session: authorized")
         return
+
     phone = input("Telegram phone (+country code): ").strip()
-    await client.send_code_request(phone)
+    if not phone:
+        raise RuntimeError("ဖုန်းနံပါတ် မထည့်ရသေးပါ။ +country code နဲ့ ပြန်စပါ။")
+
+    sent_code = await client.send_code_request(phone)
+    phone_code_hash = getattr(sent_code, "phone_code_hash", None)
+    if not phone_code_hash:
+        raise RuntimeError("Telegram က login code hash မပေးခဲ့ပါ။ Code အသစ်တောင်းပြီး ပြန်စမ်းပါ။")
+
     code = input("Telegram login code: ").strip().replace(" ", "")
+    if not code:
+        raise RuntimeError("Telegram login code မထည့်ရသေးပါ။ Code အသစ်တောင်းပြီး ပြန်စမ်းပါ။")
+
     try:
-        await client.sign_in(phone=phone, code=code)
+        await client.sign_in(
+            phone=phone,
+            code=code,
+            phone_code_hash=phone_code_hash,
+        )
     except SessionPasswordNeededError:
         password = getpass.getpass("Telegram 2FA password (hidden): ")
-        await client.sign_in(password=password)
+        if not password:
+            raise RuntimeError(
+                "Telegram က ဒီအကောင့်အတွက် Two-Step Verification password လိုအပ်တယ်လို့ "
+                "အတည်ပြုထားပါတယ်။ 2FA password မရှိ/မသိရင် ဒီနေရာမှာ ကျော်လို့မရပါ။ "
+                "Telegram Settings > Privacy and Security > Two-Step Verification မှာ "
+                "အခြေအနေကို စစ်ဆေးပါ။"
+            ) from None
+        try:
+            await client.sign_in(password=password)
+        except PasswordHashInvalidError:
+            raise RuntimeError("Telegram 2FA password မမှန်ပါ။ Password ကို စစ်ပြီးမှ ပြန်စမ်းပါ။") from None
+    except PhoneCodeInvalidError:
+        raise RuntimeError("Telegram login code မမှန်ပါ။ Code အသစ်တောင်းပြီး ချက်ချင်းထည့်ပါ။") from None
+    except PhoneCodeExpiredError:
+        raise RuntimeError("Telegram login code သက်တမ်းကုန်သွားပါပြီ။ Code အသစ်တောင်းပါ။") from None
+    except PhoneNumberInvalidError:
+        raise RuntimeError("Telegram ဖုန်းနံပါတ် format မမှန်ပါ။ Country code ပါအောင် စစ်ပါ။") from None
+
     print("Telegram User Session: login successful")
 
 
