@@ -45,7 +45,21 @@ The `worker/` directory contains the Cloudflare Worker for the Team Dashboard, T
 
 The Worker stores Bot API-observed group members and authenticated Telethon scan results. Run `termux_scan.py` from Termux to log in with your Telegram user account, enumerate group participants, and send signed batches to `/bridge/mtproto-scan`. The dashboard then reads those members from D1. The scan uses a separate HMAC secret (`NOVA_SCAN_SECRET`) and does not start the Telegram Bot API polling process.
 
-## Termux full member scan (without starting bot polling)\n\nThis is the recommended Android workflow when the Cloudflare Worker is already using the bot webhook. It runs only the Telethon user client; it does not start `main.py` and does not interfere with the webhook.\n\n1. Install Python in Termux and run `python -m pip install -r requirements.txt`.\n2. Set `TG_API_ID` and `TG_API_HASH` from your Telegram API application, or enter them when prompted.\n3. In Cloudflare Worker secrets, set `NOVA_SCAN_SECRET` to a long random value. Enter the same value only when the script prompts; never commit it.\n4. Run `python termux_scan.py --group @your_group_username` (or a group ID supported by Telethon).\n5. Complete the Telegram phone/code/2FA prompts locally in Termux. The session is saved under `~/.config/nova/telethon_user.session`.\n6. The script sends signed batches of up to 100 members to Nova D1. The Dashboard member list/count then includes Telethon scan records.\n\nThe Telegram user account must already belong to the group and have permission to view its members. Respect Telegram FloodWait; if a scan is interrupted, rerun it. Do not share the local session file or `NOVA_SCAN_SECRET`.\n\n## Configuration\n
+## Termux full member scan (without starting bot polling)
+
+This is the recommended Android workflow when the Cloudflare Worker is already using the bot webhook. It runs only the Telethon user client; it does not start `main.py` and does not interfere with the webhook.
+
+1. Install Python in Termux and run `python -m pip install telethon httpx`.
+2. Set `TG_API_ID` and `TG_API_HASH` from your Telegram API application, or enter them when prompted.
+3. In Cloudflare Worker secrets, set `NOVA_SCAN_SECRET` to a long random value. Enter the same value only when the script prompts; never commit it.
+4. Run `python termux_scan.py --group @your_group_username` (or a group ID supported by Telethon).
+5. Complete the Telegram phone/code/2FA prompts locally in Termux. The session is saved under `~/.config/nova/telethon_user.session`.
+6. The script sends signed batches of up to 100 members to Nova D1. The Dashboard member list/count then includes Telethon scan records.
+
+The Telegram user account must already belong to the group and have permission to view its members. Respect Telegram FloodWait; if a scan is interrupted, rerun it. Do not share the local session file or `NOVA_SCAN_SECRET`.
+
+## Configuration
+
 Copy `.env.example` into your hosting provider's environment-variable settings. Never commit actual tokens, API keys, Telegram login codes, 2FA passwords, or Telethon session strings to GitHub or Notion.
 
 Notion message copying is opt-in and defaults to disabled. Enable it only after informing group members.
