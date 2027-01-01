@@ -6,7 +6,7 @@ on:
       - main
       - migration/cloudflare-free
     paths:
-      - "main.py"
+      - "termux_scan.py"\n      - "main.py"
       - "ai_service.py"
       - "bridge_api.py"
       - "team_management.py"
@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check Python syntax
-        run: python -m compileall -q main.py ai_service.py bridge_api.py team_management.py
+        run: python -m compileall -q main.py ai_service.py bridge_api.py team_management.py termux_scan.py
 
   worker-check:
     runs-on: ubuntu-latest
