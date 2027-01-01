@@ -6,6 +6,7 @@ on:
       - main
       - migration/cloudflare-free
     paths:
+      - "termux_scan.py"
       - "main.py"
       - "ai_service.py"
       - "bridge_api.py"
@@ -17,6 +18,7 @@ on:
     branches:
       - main
     paths:
+      - "termux_scan.py"
       - "main.py"
       - "ai_service.py"
       - "bridge_api.py"
@@ -34,7 +36,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check Python syntax
-        run: python -m compileall -q main.py ai_service.py bridge_api.py team_management.py
+        run: python -m compileall -q main.py ai_service.py bridge_api.py team_management.py termux_scan.py
 
   worker-check:
     runs-on: ubuntu-latest
@@ -46,6 +48,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
+      - run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm test

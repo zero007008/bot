@@ -43,7 +43,20 @@ The `worker/` directory contains the Cloudflare Worker for the Team Dashboard, T
 
 `https://nova-team.yoko80415.workers.dev`
 
-The Worker stores Bot API-observed group members. The Python Telethon scan is a separate capability and is not yet synchronized into the Worker D1 member table. Do not assume the Dashboard currently displays the complete Telethon scan.
+The Worker stores Bot API-observed group members and authenticated Telethon scan results. Run `termux_scan.py` from Termux to log in with your Telegram user account, enumerate group participants, and send signed batches to `/bridge/mtproto-scan`. The dashboard then reads those members from D1. The scan uses a separate HMAC secret (`NOVA_SCAN_SECRET`) and does not start the Telegram Bot API polling process.
+
+## Termux full member scan (without starting bot polling)
+
+This is the recommended Android workflow when the Cloudflare Worker is already using the bot webhook. It runs only the Telethon user client; it does not start `main.py` and does not interfere with the webhook.
+
+1. Install Python in Termux and run `python -m pip install telethon httpx`.
+2. Set `TG_API_ID` and `TG_API_HASH` from your Telegram API application, or enter them when prompted.
+3. In Cloudflare Worker secrets, set `NOVA_SCAN_SECRET` to a long random value. Enter the same value only when the script prompts; never commit it.
+4. Run `python termux_scan.py --group @your_group_username` (or a group ID supported by Telethon).
+5. Complete the Telegram phone/code/2FA prompts locally in Termux. The session is saved under `~/.config/nova/telethon_user.session`.
+6. The script sends signed batches of up to 100 members to Nova D1. The Dashboard member list/count then includes Telethon scan records.
+
+The Telegram user account must already belong to the group and have permission to view its members. Respect Telegram FloodWait; if a scan is interrupted, rerun it. Do not share the local session file or `NOVA_SCAN_SECRET`.
 
 ## Configuration
 

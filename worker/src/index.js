@@ -457,6 +457,64 @@ async function teamApi(request, env, url) {
   return json({ ok: false, error: "Not found." }, 404);
 }
 
+
+async function verifyScanRequest(request, env, rawBody) {
+  const secret = String(env.NOVA_SCAN_SECRET || "");
+  const timestamp = request.headers.get("X-Nova-Scan-Timestamp") || "";
+  const signature = (request.headers.get("X-Nova-Scan-Signature") || "").toLowerCase();
+  if (!secret || !/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) return false;
+  const age = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
+  if (age > 300) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + rawBody)));
+  const expected = hex(digest);
+  return safeEqual(expected, signature);
+}
+
+async function receiveMtprotoScan(request, env) {
+  const rawBody = await request.text();
+  if (rawBody.length > 900000) return json({ ok: false, error: "Scan batch is too large." }, 413);
+  if (!(await verifyScanRequest(request, env, rawBody))) return json({ ok: false, error: "Unauthorized scan request." }, 401);
+  let payload;
+  try { payload = JSON.parse(rawBody); } catch { return json({ ok: false, error: "Invalid JSON body." }, 400); }
+  const group = payload.group || {};
+  const chatId = Number(group.chat_id);
+  const users = payload.members;
+  if (!Number.isSafeInteger(chatId) || chatId >= 0 || !Array.isArray(users) || users.length < 1 || users.length > 100) {
+    return json({ ok: false, error: "Invalid group or member batch." }, 400);
+  }
+  const title = clean(group.title, 255);
+  const type = ["group", "supergroup"].includes(group.type) ? group.type : "supergroup";
+  const username = clean(group.username, 64).replace(/^@/, "");
+  const stamp = now();
+  const statements = [env.DB.prepare(`INSERT INTO bot_groups(chat_id,title,type,username,status,added_at,last_seen)
+    VALUES(?,?,?,?, 'active',?,?)
+    ON CONFLICT(chat_id) DO UPDATE SET
+      title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE bot_groups.title END,
+      type=excluded.type,
+      username=CASE WHEN excluded.username<>'' THEN excluded.username ELSE bot_groups.username END,
+      status='active',last_seen=excluded.last_seen`)
+    .bind(chatId, title, type, username, stamp, stamp)];
+  let accepted = 0;
+  for (const item of users) {
+    const userId = Number(item?.user_id);
+    if (!Number.isSafeInteger(userId) || userId <= 0 || item?.is_bot || item?.deleted) continue;
+    const first = clean(item.first_name, 128), last = clean(item.last_name, 128);
+    const userName = clean(item.username, 64).replace(/^@/, "");
+    const name = clean(item.name, 256) || [first, last].filter(Boolean).join(" ") || userName || String(userId);
+    statements.push(env.DB.prepare(`INSERT INTO members(chat_id,user_id,name,username,first_name,last_name,is_bot,source,first_seen,last_seen)
+      VALUES(?,?,?,?,?,?,0,'telethon',?,?)
+      ON CONFLICT(chat_id,user_id) DO UPDATE SET
+        name=excluded.name,username=excluded.username,first_name=excluded.first_name,
+        last_name=excluded.last_name,is_bot=0,source='telethon',last_seen=excluded.last_seen`)
+      .bind(chatId, userId, name, userName, first, last, stamp, stamp));
+    accepted++;
+  }
+  if (accepted) await env.DB.batch(statements);
+  else await statements[0].run();
+  return json({ ok: true, group_id: chatId, accepted, scan_id: clean(payload.scan_id, 80) });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -479,6 +537,10 @@ export default {
       } catch {
         return json({ ok: false, error: "Webhook processing failed." }, 500);
       }
+    }
+    if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan") {
+      try { return await receiveMtprotoScan(request, env); }
+      catch { return json({ ok: false, error: "MTProto scan batch could not be saved." }, 500); }
     }
     if (url.pathname === "/bridge/health") return json({ ok: true, service: "Nova Bridge" });
     return json({ ok: false, error: "Not found." }, 404);
