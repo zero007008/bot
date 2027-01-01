@@ -18,6 +18,7 @@ on:
       - "requirements.txt"
       - "worker/**"
       - ".github/workflows/nova-worker-check.yml"
+      - ".github/workflows/nova-mtproto-scan.yml"
   pull_request:
     branches:
       - main
@@ -33,6 +34,7 @@ on:
       - "requirements.txt"
       - "worker/**"
       - ".github/workflows/nova-worker-check.yml"
+      - ".github/workflows/nova-mtproto-scan.yml"
 
 jobs:
   python-check:
