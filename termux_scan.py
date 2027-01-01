@@ -1,7 +1,9 @@
 #!/usr/bin/env python
-"""Scan one or many Telegram groups with Telethon and sync members to Nova D1.
+"""Scan every active group registered by the Nova Telegram bot and sync members to D1.
 
-The script only runs a Telegram user client. It never starts Bot API polling.
+The group list comes from Nova's bot_groups table, not from a manual username
+or the Telegram user's unrelated group list. The Telegram user must also belong
+to each group to enumerate its participants through MTProto.
 """
 import argparse
 import asyncio
@@ -36,13 +38,13 @@ def group_chat_id(entity) -> int:
     if isinstance(entity, Channel) and getattr(entity, "megagroup", False):
         return int(f"-100{entity.id}")
     if isinstance(entity, Channel):
-        raise ValueError("Broadcast Channel မဟုတ်ဘဲ Group/Supergroup ကို ရွေးပါ။")
+        raise ValueError("Broadcast Channel is not a group.")
     if isinstance(entity, Chat):
         return -int(entity.id)
-    raise ValueError("ဒီ Telegram entity က Group/Supergroup မဟုတ်ပါ။")
+    raise ValueError("Not a Telegram group.")
 
 
-def group_record(entity) -> dict:
+def telethon_group_record(entity) -> dict:
     return {
         "chat_id": group_chat_id(entity),
         "title": str(getattr(entity, "title", "") or ""),
@@ -67,58 +69,19 @@ async def login(client: TelegramClient) -> None:
     print("Telegram User Session: login successful")
 
 
-async def list_groups(client: TelegramClient) -> list:
-    groups = []
-    async for dialog in client.iter_dialogs():
-        entity = dialog.entity
-        try:
-            record = group_record(entity)
-        except ValueError:
-            continue
-        groups.append((dialog, entity, record))
-    return groups
-
-
-def choose_groups(groups: list, args) -> list:
-    if args.list_groups:
-        return []
-    if args.all_groups:
-        return groups
-    if args.group:
-        chosen = []
-        for query in args.group:
-            match = None
-            for item in groups:
-                dialog, entity, record = item
-                if query.lstrip("@").lower() in {
-                    str(record["username"]).lower(),
-                    str(record["chat_id"]),
-                    str(getattr(entity, "id", "")),
-                    str(record["title"]).lower(),
-                }:
-                    match = item
-                    break
-            if match is None:
-                raise ValueError(f"သင့် Group စာရင်းထဲမှာ မတွေ့ပါ: {query}")
-            if match not in chosen:
-                chosen.append(match)
-        return chosen
-
-    print("\nသင့် Telegram Account ဝင်ထားတဲ့ Group / Supergroup များ:")
-    for i, (dialog, entity, record) in enumerate(groups, 1):
-        username = f" (@{record['username']})" if record["username"] else ""
-        print(f"{i}. {record['title'] or 'Untitled'}{username} | ID: {record['chat_id']}")
-    print("\nရွေးချယ်ရန်: all = အားလုံး၊ ဥပမာ 1,3,4 = ရွေးထားသည့် Group များ")
-    answer = input("Your selection: ").strip().lower()
-    if answer in {"all", "a", "*"}:
-        return groups
-    indexes = []
-    for part in answer.split(","):
-        part = part.strip()
-        if not part.isdigit() or not 1 <= int(part) <= len(groups):
-            raise ValueError(f"ရွေးချယ်မှု မမှန်ပါ: {part}")
-        indexes.append(int(part) - 1)
-    return [groups[i] for i in dict.fromkeys(indexes)]
+async def fetch_bot_groups(http, worker_url: str, secret: str) -> list:
+    body = "{}"
+    response = await http.post(
+        worker_url + "/bridge/mtproto-scan/groups",
+        content=body.encode("utf-8"),
+        headers=signed_headers(secret, body),
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"Nova group list failed ({response.status_code}): {response.text[:300]}")
+    data = response.json()
+    if not data.get("ok") or not isinstance(data.get("groups"), list):
+        raise RuntimeError("Nova did not return a valid bot group list.")
+    return data["groups"]
 
 
 async def send_batch(http, worker_url, secret, group, members, scan_id):
@@ -137,8 +100,7 @@ async def send_batch(http, worker_url, secret, group, members, scan_id):
 
 
 async def scan_one_group(client, http, worker_url, secret, entity, record):
-    title = record["title"] or str(record["chat_id"])
-    # Upserts are idempotent, so a FloodWait restart does not duplicate members.
+    title = record.get("title") or str(record["chat_id"])
     while True:
         scan_id = str(uuid.uuid4())
         total = 0
@@ -170,7 +132,7 @@ async def scan_one_group(client, http, worker_url, secret, entity, record):
             return total, None
         except FloodWaitError as exc:
             wait_seconds = int(exc.seconds) + 2
-            print(f"  Telegram FloodWait: {wait_seconds}s စောင့်ပြီး ဒီ Group ကို ပြန်စမယ်။")
+            print(f"  Telegram FloodWait: {wait_seconds}s; waiting before retry.")
             await asyncio.sleep(wait_seconds)
         except Exception as exc:
             print(f"  Group scan failed: {type(exc).__name__}: {exc}")
@@ -183,7 +145,7 @@ async def scan(args) -> None:
     scan_secret = os.getenv("NOVA_SCAN_SECRET") or getpass.getpass("NOVA_SCAN_SECRET (hidden): ")
     worker_url = (os.getenv("NOVA_WORKER_URL") or args.worker).rstrip("/")
     if not api_id_raw.isdigit() or not api_hash or len(scan_secret) < 32:
-        raise SystemExit("TG_API_ID, TG_API_HASH နဲ့ အနည်းဆုံး 32-character NOVA_SCAN_SECRET လိုအပ်ပါတယ်။")
+        raise SystemExit("TG_API_ID, TG_API_HASH and a 32+ character NOVA_SCAN_SECRET are required.")
 
     session_dir = Path(os.getenv("NOVA_SESSION_DIR", str(Path.home() / ".config" / "nova")))
     session_dir.mkdir(parents=True, exist_ok=True)
@@ -195,31 +157,52 @@ async def scan(args) -> None:
     client = TelegramClient(str(session_path), int(api_id_raw), api_hash)
     try:
         await login(client)
-        groups = await list_groups(client)
-        if not groups:
-            print("Telegram Account မှာ Scan လုပ်နိုင်တဲ့ Group / Supergroup မတွေ့ပါ။")
-            return
-        print(f"တွေ့ရှိသော Group / Supergroup: {len(groups)} ခု")
-        if args.list_groups:
-            for i, (dialog, entity, record) in enumerate(groups, 1):
-                username = f" (@{record['username']})" if record["username"] else ""
-                print(f"{i}. {record['title'] or 'Untitled'}{username} | ID: {record['chat_id']}")
-            return
-        selected = choose_groups(groups, args)
-        if not selected:
-            print("Group မရွေးထားပါ။")
-            return
-        print(f"ရွေးထားသော Group: {len(selected)} ခု")
-        results = []
-        async with httpx.AsyncClient(timeout=30.0) as http:
-            for dialog, entity, record in selected:
+        async with httpx.AsyncClient(timeout=45.0) as http:
+            bot_groups = await fetch_bot_groups(http, worker_url, scan_secret)
+            if not bot_groups:
+                print("Nova Bot မှတ်တမ်းထဲမှာ Active Group မရှိသေးပါ။ Bot ကို Group ထဲထည့်ပြီး update တစ်ခုဝင်လာတာ စောင့်ပါ။")
+                return
+            print(f"Nova Bot ထည့်ထားသော Active Group: {len(bot_groups)} ခု")
+            dialogs_by_id = {}
+            async for dialog in client.iter_dialogs():
+                try:
+                    record = telethon_group_record(dialog.entity)
+                    dialogs_by_id[record["chat_id"]] = (dialog.entity, record)
+                except ValueError:
+                    continue
+
+            if args.list_groups:
+                for index, group in enumerate(bot_groups, 1):
+                    access = "MTProto access ရှိ" if int(group["chat_id"]) in dialogs_by_id else "User Account က Group ထဲမရှိ/Access မရှိ"
+                    print(f"{index}. {group.get('title') or group['chat_id']} | {group['chat_id']} | {access}")
+                return
+
+            results = []
+            for group in bot_groups:
+                chat_id = int(group["chat_id"])
+                match = dialogs_by_id.get(chat_id)
+                title = group.get("title") or str(chat_id)
+                if not match:
+                    error = "MTProto User Account သည် ဒီ Bot Group ထဲတွင် မရှိပါ သို့မဟုတ် access မရပါ။"
+                    print(f"\nSkipped: {title} — {error}")
+                    results.append((title, 0, error))
+                    continue
+                entity, telethon_record = match
+                record = {
+                    "chat_id": chat_id,
+                    "title": group.get("title") or telethon_record["title"],
+                    "type": group.get("type") or telethon_record["type"],
+                    "username": group.get("username") or telethon_record["username"],
+                }
                 total, error = await scan_one_group(client, http, worker_url, scan_secret, entity, record)
-                results.append((record["title"] or str(record["chat_id"]), total, error))
-        print("\n========== NOVA SCAN SUMMARY ==========")
+                results.append((title, total, error))
+
+        print("\n========== NOVA BOT GROUP SCAN SUMMARY ==========")
         for title, total, error in results:
-            state = f"FAILED: {error}" if error else f"{total} members synced"
+            state = f"SKIPPED/FAILED: {error}" if error else f"{total} members synced"
             print(f"- {title}: {state}")
-        print(f"ပြီးဆုံး: {sum(1 for _, _, e in results if not e)}/{len(results)} groups")
+        completed = sum(1 for _, _, error in results if not error)
+        print(f"Completed: {completed}/{len(results)} bot groups")
     finally:
         await client.disconnect()
         session_file = Path(str(session_path) + ".session")
@@ -231,10 +214,8 @@ async def scan(args) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Nova Telethon multi-group member scanner")
-    parser.add_argument("--group", action="append", help="Group username, title, or ID; repeat for multiple groups")
-    parser.add_argument("--all-groups", action="store_true", help="Scan every joined group/supergroup")
-    parser.add_argument("--list-groups", action="store_true", help="List joined groups without scanning")
+    parser = argparse.ArgumentParser(description="Automatically scan all groups registered by the Nova bot")
+    parser.add_argument("--list-groups", action="store_true", help="List bot-registered groups and MTProto access without scanning")
     parser.add_argument("--worker", default=DEFAULT_WORKER, help="Nova Cloudflare Worker base URL")
     args = parser.parse_args()
     try:
