@@ -200,6 +200,9 @@ test("Owner can retrieve scoped activity analytics without changing stored data"
       if (sql.includes("FROM activity_counts WHERE chat_id IN") && sql.includes("GROUP BY day")) {
         return { bind(...values) { assert.deepEqual(values, [-100123, "-6 days"]); return { async all() { return { results: [{ day: "2027-01-01", messages: 12, active_members: 3 }] }; } }; } };
       }
+      if (sql.includes("COUNT(DISTINCT user_id) AS n FROM activity_counts")) {
+        return { bind(...values) { assert.deepEqual(values, [-100123, "-6 days"]); return { async first() { return { n: 3 }; } }; } };
+      }
       if (sql.includes("GROUP BY user_id,name")) {
         return { bind(...values) { assert.deepEqual(values, [-100123, "-6 days"]); return { async all() { return { results: [{ user_id: 7, name: "A", messages: 8, active_days: 2 }] }; } }; } };
       }
@@ -216,7 +219,7 @@ test("Owner can retrieve scoped activity analytics without changing stored data"
   assert.equal(response.status, 200);
   assert.equal(data.days, 7);
   assert.equal(data.daily[0].messages, 12);
-  assert.equal(data.top_members[0].user_id, 7);
+  assert.equal(data.active_members_total, 3);\n  assert.equal(data.top_members[0].user_id, 7);
   assert.equal(data.groups[0].title, "Test Group");
 });
 
