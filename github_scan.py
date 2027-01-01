@@ -75,20 +75,25 @@ async def run():
     if len(scan_secret)<32: raise RuntimeError("NOVA_SCAN_SECRET must contain at least 32 characters.")
     worker_url=(os.getenv("NOVA_WORKER_URL") or DEFAULT_WORKER).rstrip("/")
     client=TelegramClient(StringSession(session_string),api_id,api_hash)
-    await client.connect()
-    try:
-        if not await client.is_user_authorized():
-            raise RuntimeError("Stored Telegram session is no longer authorized. Re-export a fresh session locally.")
-        async with httpx.AsyncClient(timeout=60.0) as http:
-            groups=await get_pending(http,worker_url,scan_secret)
-            if not groups:
-                print("Nova scan queue: no pending groups."); return
-            group=groups[0]; chat_id=int(group["chat_id"]); title=group.get("title") or str(chat_id)
-            print(f"Scanning queued Nova group: {title} ({chat_id})")
+    async with httpx.AsyncClient(timeout=60.0) as http:
+        groups=await get_pending(http,worker_url,scan_secret)
+        if not groups:
+            print("Nova scan queue: no pending groups.")
+            return
+        group=groups[0]
+        chat_id=int(group["chat_id"])
+        title=group.get("title") or str(chat_id)
+        print(f"Scanning queued Nova group: {title} ({chat_id})")
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                raise RuntimeError("Stored Telegram session is no longer authorized. Re-export a fresh session locally.")
             dialogs={}
             async for dialog in client.iter_dialogs():
-                try: dialogs[group_chat_id(dialog.entity)]=dialog.entity
-                except ValueError: continue
+                try:
+                    dialogs[group_chat_id(dialog.entity)]=dialog.entity
+                except ValueError:
+                    continue
             entity=dialogs.get(chat_id)
             if entity is None:
                 error="Telethon account is not a member of this group or cannot access it."
@@ -105,8 +110,8 @@ async def run():
                 raise
             await report_result(http,worker_url,scan_secret,chat_id,True)
             print(f"Complete: {total} human members synced for {title}.")
-    finally:
-        await client.disconnect()
+        finally:
+            await client.disconnect()
 
 if __name__=="__main__":
     try: asyncio.run(run())
