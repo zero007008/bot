@@ -67,7 +67,7 @@ async def scan(args) -> None:
         raise SystemExit("TG_API_ID, TG_API_HASH နဲ့ NOVA_SCAN_SECRET လိုအပ်ပါတယ်။")
     api_id = int(api_id_raw)
     session_dir = Path(os.getenv("NOVA_SESSION_DIR", str(Path.home() / ".config" / "nova")))
-    session_dir.mkdir(parents=True, exist_ok=True)
+    session_dir.mkdir(parents=True, exist_ok=True)\n    try:\n        session_dir.chmod(0o700)\n    except OSError:\n        pass
     session_path = session_dir / "telethon_user"
     client = TelegramClient(str(session_path), api_id, api_hash)
     scan_id = str(uuid.uuid4())
