@@ -392,6 +392,33 @@ async function teamApi(request, env, url) {
         announcements: (await db.prepare("SELECT COUNT(*) AS n FROM team_announcements").first())?.n || 0 },
       members: recentMembers, mentions: recentMentions, roles: rolesList, tasks: tasksOut, announcements, logs });
   }
+  if (path === "/team/api/analytics" && request.method === "GET") {
+    const groups = (await db.prepare("SELECT chat_id,title FROM bot_groups WHERE status='active' ORDER BY title COLLATE NOCASE").all()).results || [];
+    const allIds = groups.map((g) => g.chat_id);
+    const requested = url.searchParams.get("group_id") || "all";
+    let scope = allIds;
+    if (requested !== "all") {
+      const gid = Number(requested);
+      if (!Number.isSafeInteger(gid) || !allIds.includes(gid)) return json({ ok: false, error: "This group is not currently active for Nova." }, 404);
+      scope = [gid];
+    }
+    const days = Math.max(7, Math.min(30, Number(url.searchParams.get("days") || 7)));
+    if (!scope.length) return json({ ok: true, days, daily: [], top_members: [], groups: [] });
+    const marks = scope.map(() => "?").join(",");
+    const since = "-" + String(days - 1) + " days";
+    const daily = (await db.prepare(`SELECT day,COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT user_id) AS active_members
+      FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now',?) GROUP BY day ORDER BY day ASC`)
+      .bind(...scope, since).all()).results || [];
+    const topMembers = (await db.prepare(`SELECT user_id,name,COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT day) AS active_days
+      FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now',?) GROUP BY user_id,name
+      ORDER BY messages DESC,active_days DESC LIMIT 10`).bind(...scope, since).all()).results || [];
+    const groupStats = (await db.prepare(`SELECT g.chat_id,g.title,COALESCE(SUM(a.message_count),0) AS messages,
+      COUNT(DISTINCT a.user_id) AS active_members FROM bot_groups g LEFT JOIN activity_counts a
+      ON a.chat_id=g.chat_id AND a.day>=date('now',?) WHERE g.chat_id IN (${marks})
+      GROUP BY g.chat_id,g.title ORDER BY messages DESC,g.title COLLATE NOCASE`)
+      .bind(since, ...scope).all()).results || [];
+    return json({ ok: true, days, daily, top_members: topMembers, groups: groupStats });
+  }
   if (path === "/team/api/members" && request.method === "GET") {
     const groups = (await db.prepare("SELECT chat_id FROM bot_groups WHERE status='active'").all()).results || [];
     const allIds = groups.map((g) => g.chat_id);
