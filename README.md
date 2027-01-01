@@ -1,32 +1,61 @@
-# Notion Telegram Group Bot
+# Nova — Telegram Group Assistant
 
-Telegram group assistant connected to the Notion API.
+Nova is the Telegram group assistant and Mini App backend in this repository.
 
-## Commands
-- /start and /help: show commands
-- /notion words: search Notion pages
-- /publish Title | content: create a Notion page (admin only)
-- /save: save a replied-to Telegram message in Notion; Telegram photos and image documents are uploaded as actual Notion image files (admin only)
-- /broadcast message: send text to the configured group; reply to a media message with /broadcast to copy it
-- /all message: mention members who have already sent a message visible to the bot (admin only)
-- /status: show integration configuration
-- /ask question: ask Redoom AI
-- Private chat: send a message directly to talk with AI
-- Group chat: mention @RedoomBot or reply to one of its messages to ask AI
+## Features
 
-## Railway variables
-Set TELEGRAM_BOT_TOKEN, OPENROUTER_API_KEY, and NOTION_API_KEY. OPENROUTER_MODEL defaults to `openrouter/free`; you can override it with a model available to your OpenRouter account. AI_SYSTEM_PROMPT is optional. Set either NOTION_DATABASE_ID or NOTION_PARENT_PAGE_ID. For a database, NOTION_TITLE_PROPERTY must exactly match its title column (default: Name). Set ADMIN_IDS to comma-separated numeric Telegram user IDs. Set GROUP_CHAT_ID to restrict the bot to one group. Set SYNC_GROUP_MESSAGES=true only if the group has been informed that messages will be copied into Notion; it defaults to false.
+- `/start`, `/help`, `/status`, `/setgroup`
+- Nova AI chat: `/ask` and private-chat text; in groups, mention Nova or reply to her message
+- Notion integration: `/notion`, `/publish`, `/save`
+- Group operations: `/broadcast`, `/all`, `/members`, `/syncmembers`
+- Activity tracking and optional Notion auto-save: `/activity`, `/autosave on|off`
+- Group games and interaction: `/dice`, `/roll`, `/close`, `/poll`
+- Music requests and scheduled music: `/song`
+- MTProto account management: `/mtlogin`, `/mtcode`, `/mt2fa`, `/mtstatus`
+- Team Dashboard and role management through the Cloudflare Worker
 
-Mount a Railway Volume at /data to preserve the member list and AI conversation context after restarts. AI conversation history is kept per chat (up to the latest 40 messages); group AI only responds when mentioned or replied to.
+## Full member scan
 
-## Telegram setup
-1. Create the bot using @BotFather and add it to your group.
-2. Promote it to group admin to allow message reactions and reliable message updates.
-3. If it is not an admin, disable Group Privacy in @BotFather so it can see ordinary group messages.
-4. Add the Telegram numeric ID of each trusted admin to ADMIN_IDS.
+The `/all` and `/syncmembers` commands use Telethon (Telegram MTProto) with an authorized Telegram user session to enumerate group participants. This is different from the Bot API, which cannot return a complete group member list.
 
-## Notion setup
-Create an internal integration in Notion, copy its secret into Railway Variables, then share the destination page or database with that integration. Copy the database ID into NOTION_DATABASE_ID, or use NOTION_PARENT_PAGE_ID for a parent page.
+Requirements:
+- The Telegram user account used for MTProto must already be a member of the target group.
+- Configure `TG_API_ID` and `TG_API_HASH`.
+- Complete the `/mtlogin` flow and verify with `/mtstatus`.
+- Respect Telegram rate limits and FloodWait responses. The scan excludes bot and deleted accounts.
 
-## Limitations
-Telegram bots do not have a general API to enumerate every group member. /all mentions members who have sent a message visible to the bot since its member database was created. /save downloads replied-to Telegram photos and image documents, uploads their binary contents through Notion's File Upload API, and attaches them to the saved Notion page. Other attachment types are currently saved as message metadata.
+## Run locally or on a persistent Python host
+
+Install dependencies and run:
+
+```bash
+pip install -r requirements.txt
+python main.py
+```
+
+The Python bot currently uses Telegram long polling. Its SQLite database and Telethon session are stored at `DB_PATH` and `TG_SESSION_PATH`. Both locations must be on durable storage if the service is expected to retain data and the MTProto login across restarts.
+
+**Do not deploy this polling process with the same bot token while that token still has a webhook registered on the Cloudflare Worker.** Telegram allows only one update delivery method per bot token. Before cutover, choose either Python polling or the Cloudflare webhook and deliberately configure the Worker and bot together.
+
+## Cloudflare Worker
+
+The `worker/` directory contains the Cloudflare Worker for the Team Dashboard, Telegram webhook, Workers AI, and D1-backed team data. The deployed Worker URL is currently:
+
+`https://nova-team.yoko80415.workers.dev`
+
+The Worker stores Bot API-observed group members. The Python Telethon scan is a separate capability and is not yet synchronized into the Worker D1 member table. Do not assume the Dashboard currently displays the complete Telethon scan.
+
+## Configuration
+
+Copy `.env.example` into your hosting provider's environment-variable settings. Never commit actual tokens, API keys, Telegram login codes, 2FA passwords, or Telethon session strings to GitHub or Notion.
+
+Notion message copying is opt-in and defaults to disabled. Enable it only after informing group members.
+
+## Hosting constraints
+
+A production deployment needs:
+- An always-available Python runtime for normal bot polling, or a deliberately implemented webhook mode.
+- Durable storage for the SQLite database and Telethon session.
+- Outbound connectivity for Telegram Bot API HTTPS and Telegram MTProto connections.
+
+Free Python hosts may sleep, erase local files, restrict outbound networking, or disallow persistent background workers. Verify these constraints before using one for the production bot. Do not treat a free preview service as reliable production hosting.
