@@ -190,6 +190,36 @@ async function signedScanRequest(path, payload, secret) {
   });
 }
 
+test("Owner can retrieve scoped activity analytics without changing stored data", async () => {
+  const raw = await signedInitData("test-token");
+  const db = {
+    prepare(sql) {
+      if (sql.includes("FROM bot_groups WHERE status='active'")) {
+        return { async all() { return { results: [{ chat_id: -100123, title: "Test Group" }] }; } };
+      }
+      if (sql.includes("FROM activity_counts WHERE chat_id IN") && sql.includes("GROUP BY day")) {
+        return { bind(...values) { assert.deepEqual(values, [-100123, "-6 days"]); return { async all() { return { results: [{ day: "2027-01-01", messages: 12, active_members: 3 }] }; } }; } };
+      }
+      if (sql.includes("GROUP BY user_id,name")) {
+        return { bind(...values) { assert.deepEqual(values, [-100123, "-6 days"]); return { async all() { return { results: [{ user_id: 7, name: "A", messages: 8, active_days: 2 }] }; } }; } };
+      }
+      if (sql.includes("LEFT JOIN activity_counts")) {
+        return { bind(...values) { assert.deepEqual(values, ["-6 days", -100123]); return { async all() { return { results: [{ chat_id: -100123, title: "Test Group", messages: 12, active_members: 3 }] }; } }; } };
+      }
+      throw new Error("Unexpected SQL: " + sql);
+    },
+  };
+  const response = await worker.fetch(new Request("https://nova.example/team/api/analytics?group_id=all&days=7", {
+    headers: { "X-Telegram-Init-Data": raw },
+  }), { DB: db, TELEGRAM_BOT_TOKEN: "test-token", NOVA_OWNER_ID: "123456789" });
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.days, 7);
+  assert.equal(data.daily[0].messages, 12);
+  assert.equal(data.top_members[0].user_id, 7);
+  assert.equal(data.groups[0].title, "Test Group");
+});
+
 test("signed scanner receives only pending queued groups", async () => {
   const secret = "test-nova-scan-secret-with-more-than-32-chars";
   const db = {
