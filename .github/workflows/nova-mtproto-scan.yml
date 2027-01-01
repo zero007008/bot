@@ -25,10 +25,10 @@ jobs:
           python-version: "3.12"
       - name: Process one queued group
         env:
-          TG_API_ID: \${{ secrets.TG_API_ID }}
-          TG_API_HASH: \${{ secrets.TG_API_HASH }}
-          TG_SESSION_STRING: \${{ secrets.TG_SESSION_STRING }}
-          NOVA_SCAN_SECRET: \${{ secrets.NOVA_SCAN_SECRET }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
+          NOVA_SCAN_SECRET: ${{ secrets.NOVA_SCAN_SECRET }}
           NOVA_WORKER_URL: https://nova-team.yoko80415.workers.dev
         run: |
           if [ -z "$TG_SESSION_STRING" ] || [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$NOVA_SCAN_SECRET" ]; then
