@@ -72,3 +72,16 @@ A production deployment needs:
 - Outbound connectivity for Telegram Bot API HTTPS and Telegram MTProto connections.
 
 Free Python hosts may sleep, erase local files, restrict outbound networking, or disallow persistent background workers. Verify these constraints before using one for the production bot. Do not treat a free preview service as reliable production hosting.
+
+## Automatic full member sync
+
+The Cloudflare Worker records bot-managed groups. Full participant enumeration requires the authorized Telegram user session through Telethon, so it runs separately on GitHub Actions rather than inside the Worker.
+
+- New bot-managed groups enter the scan queue automatically when Telegram reports the bot was added.
+- GitHub Actions checks the queue every 10 minutes and scans one group per run.
+- Scan state is stored in the existing D1 bot_settings table; no new table is required.
+- Successful scans are removed from the queue. Failed scans retry with increasing backoff.
+- Required repository Actions secrets: TG_API_ID, TG_API_HASH, TG_SESSION_STRING, NOVA_SCAN_SECRET.
+- Export TG_SESSION_STRING locally from the authorized Termux Telethon session. Never commit or share the session string in chat.
+- The Telethon account must be a member of each group and have permission to view participants.
+- Changing the Telegram bot token does not require re-authenticating the Telethon user session.
