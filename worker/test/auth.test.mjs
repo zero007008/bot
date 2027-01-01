@@ -61,7 +61,7 @@ test("records only a non-bot member observed in a group update", async () => {
     id: 777, is_bot: false, first_name: "Observed", username: "observed_user",
   });
   assert.equal(statements.length, 3);
-  assert.match(statements[1].sql, /INSERT OR IGNORE INTO bot_settings/);
+  assert.match(statements[1].sql, /INSERT INTO bot_settings/);
   assert.match(statements[2].sql, /INSERT INTO members/);
   assert.equal(statements[2].values[0], -100123);
   assert.equal(statements[2].values[1], 777);
