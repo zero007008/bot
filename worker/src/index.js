@@ -471,6 +471,16 @@ async function verifyScanRequest(request, env, rawBody) {
   return safeEqual(expected, signature);
 }
 
+async function listBotScanGroups(request, env) {
+  const rawBody = await request.text();
+  if (rawBody.length > 2000) return json({ ok: false, error: "Request is too large." }, 413);
+  if (!(await verifyScanRequest(request, env, rawBody))) return json({ ok: false, error: "Unauthorized scan request." }, 401);
+  try { JSON.parse(rawBody || "{}"); } catch { return json({ ok: false, error: "Invalid JSON body." }, 400); }
+  const result = await env.DB.prepare(`SELECT chat_id,title,type,username,last_seen
+    FROM bot_groups WHERE status='active' ORDER BY title COLLATE NOCASE`).all();
+  return json({ ok: true, groups: result.results || [] });
+}
+
 async function receiveMtprotoScan(request, env) {
   const rawBody = await request.text();
   if (rawBody.length > 900000) return json({ ok: false, error: "Scan batch is too large." }, 413);
@@ -537,6 +547,10 @@ export default {
       } catch {
         return json({ ok: false, error: "Webhook processing failed." }, 500);
       }
+    }
+    if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan/groups") {
+      try { return await listBotScanGroups(request, env); }
+      catch { return json({ ok: false, error: "Bot group list could not be loaded." }, 500); }
     }
     if (request.method === "POST" && url.pathname === "/bridge/mtproto-scan") {
       try { return await receiveMtprotoScan(request, env); }
