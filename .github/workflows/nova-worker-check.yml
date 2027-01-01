@@ -1,15 +1,42 @@
-name: Nova Worker checks
+name: Nova checks
 
 on:
   push:
     branches:
+      - main
       - migration/cloudflare-free
     paths:
+      - "main.py"
+      - "ai_service.py"
+      - "bridge_api.py"
+      - "team_management.py"
+      - "requirements.txt"
+      - "worker/**"
+      - ".github/workflows/nova-worker-check.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "main.py"
+      - "ai_service.py"
+      - "bridge_api.py"
+      - "team_management.py"
+      - "requirements.txt"
       - "worker/**"
       - ".github/workflows/nova-worker-check.yml"
 
 jobs:
-  check:
+  python-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check Python syntax
+        run: python -m compileall -q main.py ai_service.py bridge_api.py team_management.py
+
+  worker-check:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -19,5 +46,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci
       - run: npm run check
       - run: npm test
