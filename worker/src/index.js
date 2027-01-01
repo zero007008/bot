@@ -412,12 +412,14 @@ async function teamApi(request, env, url) {
     const topMembers = (await db.prepare(`SELECT user_id,name,COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT day) AS active_days
       FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now',?) GROUP BY user_id,name
       ORDER BY messages DESC,active_days DESC LIMIT 10`).bind(...scope, since).all()).results || [];
+    const activeMembers = (await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM activity_counts
+      WHERE chat_id IN (${marks}) AND day>=date('now',?)`).bind(...scope, since).first())?.n || 0;
     const groupStats = (await db.prepare(`SELECT g.chat_id,g.title,COALESCE(SUM(a.message_count),0) AS messages,
       COUNT(DISTINCT a.user_id) AS active_members FROM bot_groups g LEFT JOIN activity_counts a
       ON a.chat_id=g.chat_id AND a.day>=date('now',?) WHERE g.chat_id IN (${marks})
       GROUP BY g.chat_id,g.title ORDER BY messages DESC,g.title COLLATE NOCASE`)
       .bind(since, ...scope).all()).results || [];
-    return json({ ok: true, days, daily, top_members: topMembers, groups: groupStats });
+    return json({ ok: true, days, daily, active_members_total: activeMembers, top_members: topMembers, groups: groupStats });
   }
   if (path === "/team/api/members" && request.method === "GET") {
     const groups = (await db.prepare("SELECT chat_id FROM bot_groups WHERE status='active'").all()).results || [];
