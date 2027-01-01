@@ -208,11 +208,11 @@ async function processCommand(env, message, chat, user, command, args) {
     const members = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
     await sendText(env, chatId, `Nova Worker active. Groups: ${groups?.n || 0}. Bot API-observed memberships: ${members?.n || 0}.`);
   } else if (command === "members" || command === "syncmembers") {
-    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE chat_id=?").bind(chatId).first();
-    await sendText(env, chatId, `ဒီ Group မှာ Bot API က မြင်တွေ့မှတ်တမ်းတင်ထားတဲ့ Members ${count?.n || 0} ယောက်ရှိပါတယ်။ Telegram Bot API က Group member အားလုံးကို အလိုအလျောက်စာရင်းမထုတ်ပေးနိုင်ပါ။`);
+    const counts = await env.DB.prepare("SELECT COUNT(*) AS total,SUM(CASE WHEN source='telethon' THEN 1 ELSE 0 END) AS telethon,SUM(CASE WHEN source='bot_api' THEN 1 ELSE 0 END) AS bot_api FROM members WHERE chat_id=?").bind(chatId).first();
+    await sendText(env, chatId, `ဒီ Group Member စာရင်း\nTotal: ${counts?.total || 0}\nTelethon Full Scan: ${counts?.telethon || 0}\nBot API observed: ${counts?.bot_api || 0}`);
   } else if (command === "all") {
     const count = await sendMentions(env, chatId);
-    await sendText(env, chatId, `Bot API က မြင်တွေ့ထားတဲ့ ${count} ယောက်ကိုသာ mention လုပ်ထားပါတယ်။ မမြင်တွေ့ဖူးသေးတဲ့ Members မပါဝင်ပါ။`);
+    await sendText(env, chatId, `Nova Database ထဲရှိ Member စာရင်းမှ ${count} ယောက်ကို mention လုပ်ထားပါတယ်။`);
   } else if (command === "broadcast") {
     if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
     const target = await env.DB.prepare("SELECT value FROM bot_settings WHERE key='group_chat_id'").first();
@@ -462,7 +462,7 @@ async function verifyScanRequest(request, env, rawBody) {
   const secret = String(env.NOVA_SCAN_SECRET || "");
   const timestamp = request.headers.get("X-Nova-Scan-Timestamp") || "";
   const signature = (request.headers.get("X-Nova-Scan-Signature") || "").toLowerCase();
-  if (!secret || !/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) return false;
+  if (secret.length < 32 || !/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) return false;
   const age = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
   if (age > 300) return false;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
