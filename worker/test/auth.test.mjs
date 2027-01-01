@@ -119,3 +119,49 @@ test("webhook rejects requests without the configured Telegram secret", async ()
   }), { TELEGRAM_WEBHOOK_SECRET: "expected" });
   assert.equal(response.status, 401);
 });
+
+
+test("registers a group automatically when Telegram reports the bot was added", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { async run() { statements.push({ sql, values }); return { success: true }; } }; } };
+    },
+  };
+  const { handleUpdate } = await import("../src/index.js");
+  await handleUpdate({ DB: db }, {
+    my_chat_member: {
+      chat: { id: -100555, type: "supergroup", title: "Auto Discovered", username: "auto_discovered" },
+      new_chat_member: { status: "member" },
+    },
+  });
+  assert.equal(statements.length, 1);
+  assert.match(statements[0].sql, /INSERT INTO bot_groups/);
+  assert.equal(statements[0].values[0], -100555);
+  assert.equal(statements[0].values[1], "Auto Discovered");
+  assert.equal(statements[0].values[4], "active");
+});
+
+test("signed scan client can retrieve bot-registered groups automatically", async () => {
+  const secret = "test-nova-scan-secret-with-more-than-32-chars";
+  const body = "{}";
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + body)));
+  const signature = toHex(digest);
+  const db = {
+    prepare(sql) {
+      assert.match(sql, /FROM bot_groups WHERE status='active'/);
+      return { async all() { return { results: [{ chat_id: -100555, title: "Auto Discovered", type: "supergroup", username: "auto_discovered" }] }; } };
+    },
+  };
+  const response = await worker.fetch(new Request("https://nova.example/bridge/mtproto-scan/groups", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Nova-Scan-Timestamp": timestamp, "X-Nova-Scan-Signature": signature },
+    body,
+  }), { DB: db, NOVA_SCAN_SECRET: secret });
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.groups.length, 1);
+  assert.equal(data.groups[0].chat_id, -100555);
+});
