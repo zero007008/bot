@@ -74,10 +74,6 @@ async def scan(args) -> None:
         session_dir.chmod(0o700)
     except OSError:
         pass
-    try:
-        session_dir.chmod(0o700)
-    except OSError:
-        pass
     session_path = session_dir / "telethon_user"
     client = TelegramClient(str(session_path), api_id, api_hash)
     scan_id = str(uuid.uuid4())
