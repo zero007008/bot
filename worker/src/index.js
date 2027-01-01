@@ -1,0 +1,488 @@
+const ROLE_LABELS = {
+  owner: "Owner",
+  admin: "Admin",
+  channel_manager: "Channel Manager",
+  group_manager: "Group Manager",
+  moderator: "Moderator",
+};
+const ASSIGNABLE_ROLES = new Set(["admin", "channel_manager", "group_manager", "moderator"]);
+const SYSTEM_PROMPT = `You are Nova, the AI assistant inside Mention Bot.
+Reply in the language the user uses: Burmese, English, or a natural mix.
+When replying in Burmese, use natural Myanmar Unicode, familiar wording, and clear explanations.
+Refer to yourself as “ကျွန်မ” only when natural. Avoid “ငါ” and “မင်း”.
+Be polite, direct, concise, and accurate. Never invent facts or claim an action succeeded when it did not.`;
+
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+const now = () => new Date().toISOString();
+const dayKey = () => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Yangon", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
+const clean = (value, max = 2000) => String(value ?? "").trim().slice(0, max);
+const isGroup = (chat) => chat && (chat.type === "group" || chat.type === "supergroup");
+
+async function hmac(keyBytes, data) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
+}
+function hex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+async function verifyInitData(raw, token) {
+  if (!raw || !token) return { error: "Telegram Mini App authentication is not configured." };
+  try {
+    const params = new URLSearchParams(raw);
+    const supplied = params.get("hash") || "";
+    if (!supplied) return { error: "Missing Telegram signature." };
+    params.delete("hash");
+    const entries = [...params.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const check = entries.map(([k, v]) => `${k}=${v}`).join("\n");
+    const secret = await hmac(new TextEncoder().encode("WebAppData"), token);
+    const expected = hex(await hmac(secret, check));
+    if (!safeEqual(expected, supplied.toLowerCase())) return { error: "Invalid Telegram signature." };
+    const authDate = Number(params.get("auth_date") || 0);
+    const age = Math.floor(Date.now() / 1000) - authDate;
+    if (!Number.isFinite(authDate) || age < -60 || age > 3600) return { error: "Telegram session expired. Reopen the Mini App from Nova." };
+    const user = JSON.parse(params.get("user") || "{}");
+    const id = Number(user.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return { error: "Telegram user identity is missing." };
+    return { user: { id, name: [user.first_name, user.last_name].filter(Boolean).join(" ") || String(id), username: user.username || "" } };
+  } catch {
+    return { error: "Invalid Telegram session data." };
+  }
+}
+async function roleFor(db, userId, env) {
+  if (Number(env.NOVA_OWNER_ID) === userId && userId > 0) return "owner";
+  const row = await db.prepare("SELECT role FROM team_roles WHERE user_id=?").bind(userId).first();
+  return row?.role || "member";
+}
+async function authorize(request, env, allowed) {
+  const result = await verifyInitData(request.headers.get("X-Telegram-Init-Data") || "", env.TELEGRAM_BOT_TOKEN);
+  if (result.error) return { response: json({ ok: false, error: result.error }, 401) };
+  if (!Number(env.NOVA_OWNER_ID)) return { response: json({ ok: false, error: "Set NOVA_OWNER_ID in Worker secrets before enabling Team Management." }, 503) };
+  const role = await roleFor(env.DB, result.user.id, env);
+  if (!allowed.includes(role)) return { response: json({ ok: false, error: "You do not have permission for this action." }, 403) };
+  return { user: result.user, role };
+}
+async function audit(db, actor, action, targetType = "", targetId = "", details = {}) {
+  await db.prepare("INSERT INTO team_audit_logs(actor_user_id,action,target_type,target_id,details_json,created_at) VALUES(?,?,?,?,?,?)")
+    .bind(actor, action, targetType, String(targetId), JSON.stringify(details).slice(0, 4000), now()).run();
+}
+async function telegram(env, method, payload = {}) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram bot token is not configured.");
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error(data.description || `Telegram API HTTP ${response.status}`);
+  return data.result;
+}
+async function sendText(env, chatId, text, extra = {}) {
+  return telegram(env, "sendMessage", { chat_id: chatId, text: String(text).slice(0, 4096), ...extra });
+}
+async function upsertGroup(db, chat, status = "active") {
+  const stamp = now();
+  await db.prepare(`INSERT INTO bot_groups(chat_id,title,type,username,status,added_at,last_seen)
+    VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(chat_id) DO UPDATE SET
+      title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE bot_groups.title END,
+      type=excluded.type,
+      username=CASE WHEN excluded.username<>'' THEN excluded.username ELSE bot_groups.username END,
+      status=excluded.status,last_seen=excluded.last_seen`)
+    .bind(chat.id, chat.title || "", chat.type || "supergroup", chat.username || "", status, stamp, stamp).run();
+}
+async function saveObservedMember(db, chat, user) {
+  if (!isGroup(chat) || !user || user.is_bot || !Number(user.id)) return;
+  await upsertGroup(db, chat);
+  const stamp = now();
+  const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || String(user.id);
+  await db.prepare(`INSERT INTO members(chat_id,user_id,name,username,first_name,last_name,is_bot,source,first_seen,last_seen)
+    VALUES(?,?,?,?,?,?,0,'bot_api',?,?)
+    ON CONFLICT(chat_id,user_id) DO UPDATE SET
+      name=excluded.name,username=excluded.username,first_name=excluded.first_name,
+      last_name=excluded.last_name,last_seen=excluded.last_seen,source='bot_api'`)
+    .bind(chat.id, user.id, name, user.username || "", user.first_name || "", user.last_name || "", stamp, stamp).run();
+}
+function utf16Slice(value, offset, length) {
+  const units = [...value];
+  let pos = 0, start = 0, end = value.length;
+  for (let i = 0; i < units.length; i++) {
+    const width = units[i].length;
+    if (pos === offset) start = i;
+    if (pos === offset + length) { end = i; break; }
+    pos += width;
+  }
+  return units.slice(start, end).join("");
+}
+async function recordMentions(db, message, chat, sender, day) {
+  const text = message.text || message.caption || "";
+  const entities = [...(message.entities || []), ...(message.caption_entities || [])];
+  for (const entity of entities) {
+    if (!["mention", "text_mention"].includes(entity.type)) continue;
+    const target = entity.user || null;
+    const mentionText = utf16Slice(text, entity.offset || 0, entity.length || 0);
+    const targetName = target ? [target.first_name, target.last_name].filter(Boolean).join(" ") : mentionText;
+    await db.prepare(`INSERT INTO group_mention_activity(chat_id,message_id,day,actor_user_id,actor_name,target_user_id,target_name,mention_type,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`)
+      .bind(chat.id, message.message_id, day, sender.id, [sender.first_name, sender.last_name].filter(Boolean).join(" ") || sender.username || String(sender.id),
+        target?.id || null, targetName || "", entity.type, message.date ? new Date(message.date * 1000).toISOString() : now()).run();
+  }
+}
+async function isAdmin(env, chatId, userId) {
+  if (userId === Number(env.NOVA_OWNER_ID)) return true;
+  const role = await roleFor(env.DB, userId, env);
+  if (["admin", "owner"].includes(role)) return true;
+  try {
+    const member = await telegram(env, "getChatMember", { chat_id: chatId, user_id: userId });
+    return ["creator", "administrator"].includes(member.status);
+  } catch { return false; }
+}
+async function askNova(env, chatId, userId, prompt) {
+  if (!env.AI) throw new Error("Workers AI binding is not configured.");
+  const history = await env.DB.prepare("SELECT role,content FROM ai_history WHERE chat_id=? ORDER BY id DESC LIMIT 12")
+    .bind(chatId).all();
+  const messages = [{ role: "system", content: SYSTEM_PROMPT },
+    ...(history.results || []).reverse().map((row) => ({ role: row.role, content: row.content.slice(0, 3000) })),
+    { role: "user", content: prompt.slice(0, 12000) }];
+  const model = env.AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+  const result = await env.AI.run(model, { messages, max_tokens: 1200 });
+  const answer = String(result?.response || result?.choices?.[0]?.message?.content || "").trim();
+  if (!answer) throw new Error("Workers AI returned an empty response.");
+  const stamp = now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO ai_history(user_id,chat_id,role,content,provider,model,created_at) VALUES(?,?,'user',?,'cloudflare',?,?)")
+      .bind(userId, chatId, prompt.slice(0, 12000), model, stamp),
+    env.DB.prepare("INSERT INTO ai_history(user_id,chat_id,role,content,provider,model,created_at) VALUES(?,?,'assistant',?,'cloudflare',?,?)")
+      .bind(userId, chatId, answer.slice(0, 12000), model, stamp),
+    env.DB.prepare("DELETE FROM ai_history WHERE chat_id=? AND id NOT IN (SELECT id FROM ai_history WHERE chat_id=? ORDER BY id DESC LIMIT 40)")
+      .bind(chatId, chatId),
+  ]);
+  return answer;
+}
+async function sendMentions(env, chatId) {
+  const rows = await env.DB.prepare("SELECT user_id,name FROM members WHERE chat_id=? AND is_bot=0 ORDER BY last_seen DESC LIMIT 500")
+    .bind(chatId).all();
+  if (!rows.results?.length) return 0;
+  let chunk = "Attention everyone!\n\n", sent = 0;
+  for (const row of rows.results) {
+    const item = `<a href="tg://user?id=${row.user_id}">${String(row.name || row.user_id).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</a> `;
+    if (chunk.length + item.length > 3600) {
+      await sendText(env, chatId, chunk, { parse_mode: "HTML" }); sent++; chunk = "";
+    }
+    chunk += item;
+  }
+  if (chunk.trim()) { await sendText(env, chatId, chunk, { parse_mode: "HTML" }); sent++; }
+  return rows.results.length;
+}
+async function processCommand(env, message, chat, user, command, args) {
+  const chatId = chat.id;
+  if (command === "start" || command === "help") {
+    if (!env.TEAM_APP_URL || !/^https:\/\//i.test(env.TEAM_APP_URL)) {
+      await sendText(env, chatId, "Nova ကို စတင်အသုံးပြုနိုင်ပါပြီ။ Team Dashboard link ကို configure လုပ်ပြီးမှ ဖွင့်နိုင်ပါမယ်။");
+      return;
+    }
+    await sendText(env, chatId, "မင်္ဂလာပါ။ Nova Team Dashboard ကိုဖွင့်နိုင်ပါတယ်။", {
+      reply_markup: { inline_keyboard: [[{ text: "Open Team Dashboard", web_app: { url: env.TEAM_APP_URL } }]] },
+    });
+  } else if (command === "myid") {
+    await sendText(env, chatId, `Telegram ID: ${user.id}`);
+  } else if (command === "setgroup") {
+    if (!isGroup(chat) || !(await isAdmin(env, chatId, user.id))) {
+      await sendText(env, chatId, "Group admin များသာ /setgroup ကို အသုံးပြုနိုင်ပါတယ်။"); return;
+    }
+    await upsertGroup(env.DB, chat);
+    await env.DB.prepare("INSERT INTO bot_settings(key,value,updated_at) VALUES('group_chat_id',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+      .bind(String(chatId), now()).run();
+    await sendText(env, chatId, "ဒီ Group ကို Nova အတွက် မှတ်သားပြီးပါပြီ။");
+  } else if (command === "status") {
+    const groups = await env.DB.prepare("SELECT COUNT(*) AS n FROM bot_groups WHERE status='active'").first();
+    const members = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
+    await sendText(env, chatId, `Nova Worker active. Groups: ${groups?.n || 0}. Bot API-observed memberships: ${members?.n || 0}.`);
+  } else if (command === "members" || command === "syncmembers") {
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE chat_id=?").bind(chatId).first();
+    await sendText(env, chatId, `ဒီ Group မှာ Bot API က မြင်တွေ့မှတ်တမ်းတင်ထားတဲ့ Members ${count?.n || 0} ယောက်ရှိပါတယ်။ Telegram Bot API က Group member အားလုံးကို အလိုအလျောက်စာရင်းမထုတ်ပေးနိုင်ပါ။`);
+  } else if (command === "all") {
+    const count = await sendMentions(env, chatId);
+    await sendText(env, chatId, `Bot API က မြင်တွေ့ထားတဲ့ ${count} ယောက်ကိုသာ mention လုပ်ထားပါတယ်။ မမြင်တွေ့ဖူးသေးတဲ့ Members မပါဝင်ပါ။`);
+  } else if (command === "broadcast") {
+    if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
+    const target = await env.DB.prepare("SELECT value FROM bot_settings WHERE key='group_chat_id'").first();
+    const targetId = target ? Number(target.value) : chatId;
+    if (!args) { await sendText(env, chatId, "အသုံးပြုပုံ: /broadcast စာသား"); return; }
+    await sendText(env, targetId, args);
+    if (targetId !== chatId) await sendText(env, chatId, "Group ထဲသို့ ပို့ပြီးပါပြီ။");
+  } else if (command === "autosave") {
+    if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
+    const enabled = args.toLowerCase() === "on";
+    await env.DB.prepare("INSERT INTO bot_settings(key,value,updated_at) VALUES('auto_save_enabled',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+      .bind(enabled ? "true" : "false", now()).run();
+    await sendText(env, chatId, enabled ? "Auto-save ဖွင့်ပြီးပါပြီ။" : "Auto-save ပိတ်ပြီးပါပြီ။");
+  } else if (command === "activity") {
+    const day = dayKey();
+    const totals = await env.DB.prepare("SELECT COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT user_id) AS people FROM activity_counts WHERE chat_id=? AND day=?")
+      .bind(chatId, day).first();
+    await sendText(env, chatId, `ဒီနေ့ Activity (Yangon)\nMessages: ${totals?.messages || 0}\nActive members: ${totals?.people || 0}`);
+  } else if (command === "ask") {
+    const answer = await askNova(env, chatId, user.id, args);
+    await sendText(env, chatId, answer);
+  } else if (command === "poll") {
+    if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Poll ဖန်တီးခွင့်ကို Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
+    const parts = args.split("|").map((x) => x.trim()).filter(Boolean);
+    if (parts.length < 3 || parts.length > 11) { await sendText(env, chatId, "အသုံးပြုပုံ: /poll မေးခွန်း | ရွေးချယ်စရာ ၁ | ရွေးချယ်စရာ ၂"); return; }
+    await telegram(env, "sendPoll", { chat_id: chatId, question: parts[0].slice(0, 300), options: parts.slice(1).map((x) => x.slice(0, 100)), is_anonymous: true });
+  } else {
+    await sendText(env, chatId, "ဒီ command ကို Worker migration ထဲမှာ မထည့်ရသေးပါ။ /help ကို သုံးပါ။");
+  }
+}
+async function handleUpdate(env, update) {
+  if (update.my_chat_member) {
+    const change = update.my_chat_member;
+    if (!isGroup(change.chat)) return;
+    const status = change.new_chat_member?.status;
+    await upsertGroup(env.DB, change.chat, ["left", "kicked"].includes(status) ? "inactive" : "active");
+    return;
+  }
+  const message = update.message || update.edited_message;
+  if (!message?.chat) return;
+  const chat = message.chat;
+  const user = message.from;
+  if (isGroup(chat)) await upsertGroup(env.DB, chat);
+  if (isGroup(chat) && message.new_chat_members) {
+    for (const member of message.new_chat_members) await saveObservedMember(env.DB, chat, member);
+  }
+  if (isGroup(chat) && user && !user.is_bot) {
+    await saveObservedMember(env.DB, chat, user);
+    const text = message.text || message.caption || "";
+    if (!text.startsWith("/")) {
+      const day = dayKey();
+      await env.DB.prepare(`INSERT INTO activity_counts(chat_id,user_id,day,name,message_count)
+        VALUES(?,?,?,?,1) ON CONFLICT(chat_id,user_id,day) DO UPDATE SET name=excluded.name,message_count=activity_counts.message_count+1`)
+        .bind(chat.id, user.id, day, [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || String(user.id)).run();
+      await recordMentions(env.DB, message, chat, user, day);
+    }
+  }
+  if (!user || user.is_bot) return;
+  const raw = message.text || "";
+  const match = raw.match(/^\/(\w+)(?:@\w+)?(?:\s+([\s\S]*))?$/);
+  if (match) {
+    try { await processCommand(env, message, chat, user, match[1].toLowerCase(), match[2] || ""); }
+    catch (error) { await sendText(env, chat.id, "Nova error: " + String(error.message || error).slice(0, 250)); }
+    return;
+  }
+  if (!raw.trim()) return;
+  const isPrivate = chat.type === "private";
+  const botName = String(env.BOT_USERNAME || "").replace(/^@/, "").toLowerCase();
+  const mentioned = botName && raw.toLowerCase().includes("@" + botName);
+  const replied = message.reply_to_message?.from?.is_bot && (!botName || message.reply_to_message.from.username?.toLowerCase() === botName);
+  if (!isPrivate && !mentioned && !replied) return;
+  const prompt = botName ? raw.replace(new RegExp("@" + botName, "ig"), "").trim() : raw.trim();
+  try {
+    const answer = await askNova(env, chat.id, user.id, prompt || "Please help.");
+    await sendText(env, chat.id, answer);
+  } catch (error) {
+    await sendText(env, chat.id, "AI error: " + String(error.message || error).slice(0, 250));
+  }
+}
+
+async function teamApi(request, env, url) {
+  const roles = ["owner", "admin", "channel_manager", "group_manager", "moderator"];
+  const auth = await authorize(request, env, roles);
+  if (auth.response) return auth.response;
+  const { user, role } = auth;
+  const db = env.DB;
+  const path = url.pathname;
+  if (path === "/team/api/telegram/webhook/setup" && request.method === "POST") {
+    if (role !== "owner") return json({ ok: false, error: "Only the Owner can configure the Telegram webhook." }, 403);
+    if (!env.TELEGRAM_WEBHOOK_SECRET || !/^[A-Za-z0-9_-]{1,256}$/.test(env.TELEGRAM_WEBHOOK_SECRET)) {
+      return json({ ok: false, error: "TELEGRAM_WEBHOOK_SECRET is missing or invalid. Configure a 1–256 character Telegram-compatible secret in Cloudflare." }, 503);
+    }
+    const webhookUrl = new URL("/telegram/webhook", request.url).toString();
+    const result = await telegram(env, "setWebhook", {
+      url: webhookUrl,
+      secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+      allowed_updates: ["message", "edited_message", "my_chat_member", "chat_member"],
+      drop_pending_updates: false,
+    });
+    await audit(db, user.id, "telegram_webhook_registered", "telegram_bot", "test_bot", { webhook_url: webhookUrl });
+    return json({ ok: true, webhook_url: webhookUrl, telegram_result: result });
+  }
+  if (path === "/team/api/telegram/webhook/info" && request.method === "GET") {
+    if (role !== "owner") return json({ ok: false, error: "Only the Owner can inspect the Telegram webhook." }, 403);
+    const info = await telegram(env, "getWebhookInfo", {});
+    return json({ ok: true, webhook: {
+      url: info.url || "", has_custom_certificate: Boolean(info.has_custom_certificate),
+      pending_update_count: info.pending_update_count || 0, ip_address: info.ip_address || "",
+      last_error_date: info.last_error_date || null, last_error_message: info.last_error_message || "",
+      allowed_updates: info.allowed_updates || [],
+    } });
+  }
+  if (path === "/team/api/bootstrap" && request.method === "GET") {
+    const activeGroups = await db.prepare("SELECT chat_id,title,type,username,status,added_at,last_seen FROM bot_groups ORDER BY status DESC,title COLLATE NOCASE").all();
+    const groups = activeGroups.results || [];
+    const activeIds = groups.filter((g) => g.status === "active").map((g) => g.chat_id);
+    const requested = url.searchParams.get("group_id") || "all";
+    let scope = activeIds, selected = "all";
+    if (requested !== "all") {
+      const gid = Number(requested);
+      if (!Number.isSafeInteger(gid) || !activeIds.includes(gid)) return json({ ok: false, error: "This group is not currently active for Nova." }, 404);
+      scope = [gid]; selected = gid;
+    }
+    let members = 0, active = 0, messages = 0, mentions = 0, received = 0, recentMembers = [], recentMentions = [];
+    if (scope.length) {
+      const marks = scope.map(() => "?").join(",");
+      const params = scope;
+      members = (await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM members WHERE chat_id IN (${marks})`).bind(...params).first())?.n || 0;
+      active = (await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now','-30 days')`).bind(...params).first())?.n || 0;
+      messages = (await db.prepare(`SELECT COALESCE(SUM(message_count),0) AS n FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now','-7 days')`).bind(...params).first())?.n || 0;
+      mentions = (await db.prepare(`SELECT COUNT(*) AS n FROM group_mention_activity WHERE chat_id IN (${marks}) AND day>=date('now','-7 days')`).bind(...params).first())?.n || 0;
+      received = (await db.prepare(`SELECT COUNT(*) AS n FROM group_mention_activity WHERE chat_id IN (${marks}) AND target_user_id IS NOT NULL AND day>=date('now','-7 days')`).bind(...params).first())?.n || 0;
+      recentMembers = (await db.prepare(`SELECT m.user_id,m.name,m.last_seen AS seen,m.chat_id,COALESCE(g.title,CAST(m.chat_id AS TEXT)) AS group_title
+        FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat_id WHERE m.chat_id IN (${marks}) ORDER BY m.last_seen DESC LIMIT 50`).bind(...params).all()).results || [];
+      recentMentions = (await db.prepare(`SELECT a.actor_user_id AS sender_uid,a.actor_name AS sender_name,a.target_user_id AS target_uid,a.target_name,a.mention_type,a.created_at,a.chat_id,
+        COALESCE(g.title,CAST(a.chat_id AS TEXT)) AS group_title FROM group_mention_activity a LEFT JOIN bot_groups g ON g.chat_id=a.chat_id
+        WHERE a.chat_id IN (${marks}) AND a.day>=date('now','-7 days') ORDER BY a.created_at DESC LIMIT 20`).bind(...params).all()).results || [];
+    }
+    for (const group of groups) {
+      const [mc, ac, xc] = await Promise.all([
+        db.prepare("SELECT COUNT(*) AS n FROM members WHERE chat_id=?").bind(group.chat_id).first(),
+        db.prepare("SELECT COALESCE(SUM(message_count),0) AS n FROM activity_counts WHERE chat_id=? AND day>=date('now','-7 days')").bind(group.chat_id).first(),
+        db.prepare("SELECT COUNT(*) AS n FROM group_mention_activity WHERE chat_id=? AND day>=date('now','-7 days')").bind(group.chat_id).first(),
+      ]);
+      group.members_count = mc?.n || 0; group.messages_week = ac?.n || 0; group.mentions_week = xc?.n || 0;
+    }
+    const tasks = (await db.prepare("SELECT * FROM team_tasks ORDER BY created_at DESC LIMIT 8").all()).results || [];
+    const counts = (await db.prepare("SELECT status,COUNT(*) AS n FROM team_tasks GROUP BY status").all()).results || [];
+    const countMap = Object.fromEntries(counts.map((x) => [x.status, x.n]));
+    const rolesRows = (await db.prepare(`SELECT r.user_id,r.role,r.created_at,
+      COALESCE(MAX(m.name),CAST(r.user_id AS TEXT)) AS display_name,COALESCE(MAX(m.username),'') AS username
+      FROM team_roles r LEFT JOIN members m ON m.user_id=r.user_id GROUP BY r.user_id,r.role,r.created_at ORDER BY r.created_at DESC`).all()).results || [];
+    const rolesList = [{ user_id: Number(env.NOVA_OWNER_ID), display_name: "Project Owner", username: "", role: "Owner", created_at: "Protected" },
+      ...rolesRows.map((r) => ({ ...r, role: ROLE_LABELS[r.role] || r.role }))];
+    const announcements = (await db.prepare("SELECT id,title,content AS body,created_by,created_at FROM team_announcements ORDER BY created_at DESC LIMIT 5").all()).results || [];
+    const logs = (await db.prepare("SELECT actor_user_id AS actor_id,action,target_id AS target,details_json AS details,created_at FROM team_audit_logs ORDER BY created_at DESC LIMIT 8").all()).results || [];
+    const tasksOut = tasks.map((t) => ({ ...t, status: ({ open: "Pending", in_progress: "In Progress", done: "Completed", cancelled: "Cancelled" })[t.status] || t.status }));
+    return json({ ok: true, user, role: ROLE_LABELS[role] || role, groups, selected_group: selected,
+      stats: { groups: activeIds.length, members, active, messages_week: messages, mentions_week: mentions, mentions_received_week: received,
+        tasks_pending: countMap.open || 0, tasks_progress: countMap.in_progress || 0, tasks_done: countMap.done || 0,
+        announcements: (await db.prepare("SELECT COUNT(*) AS n FROM team_announcements").first())?.n || 0 },
+      members: recentMembers, mentions: recentMentions, roles: rolesList, tasks: tasksOut, announcements, logs });
+  }
+  if (path === "/team/api/members" && request.method === "GET") {
+    const groups = (await db.prepare("SELECT chat_id FROM bot_groups WHERE status='active'").all()).results || [];
+    const allIds = groups.map((g) => g.chat_id);
+    const requested = url.searchParams.get("group_id") || "all";
+    let scope = allIds;
+    if (requested !== "all") {
+      const gid = Number(requested);
+      if (!Number.isSafeInteger(gid) || !allIds.includes(gid)) return json({ ok: false, error: "This group is not currently active for Nova." }, 404);
+      scope = [gid];
+    }
+    const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 100)));
+    const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+    const q = clean(url.searchParams.get("q"), 100);
+    if (!scope.length) return json({ ok: true, members: [], total: 0, limit, offset, query: q });
+    const marks = scope.map(() => "?").join(",");
+    let where = `m.chat_id IN (${marks})`, params = [...scope];
+    if (q) { where += " AND (m.name LIKE ? OR m.username LIKE ? OR CAST(m.user_id AS TEXT) LIKE ?)"; const pattern = `%${q}%`; params.push(pattern, pattern, pattern); }
+    const total = (await db.prepare(`SELECT COUNT(*) AS n FROM members m WHERE ${where}`).bind(...params).first())?.n || 0;
+    const rows = (await db.prepare(`SELECT m.user_id,m.name,m.last_seen AS seen,m.chat_id,COALESCE(g.title,CAST(m.chat_id AS TEXT)) AS group_title
+      FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat_id WHERE ${where} ORDER BY m.last_seen DESC LIMIT ? OFFSET ?`)
+      .bind(...params, limit, offset).all()).results || [];
+    return json({ ok: true, members: rows, total, limit, offset, query: q });
+  }
+  const roleMatch = path.match(/^\/team\/api\/roles\/(\d+)$/);
+  if (path === "/team/api/roles" && request.method === "POST") {
+    if (role !== "owner") return json({ ok: false, error: "Only the Owner can manage roles." }, 403);
+    const body = await request.json().catch(() => ({}));
+    const target = Number(body.user_id), selected = String(body.role || "").trim();
+    if (!Number.isSafeInteger(target) || target <= 0 || !ASSIGNABLE_ROLES.has(selected)) return json({ ok: false, error: "Enter a valid Telegram numeric ID and an allowed role." }, 400);
+    if (target === Number(env.NOVA_OWNER_ID)) return json({ ok: false, error: "Owner role is protected and cannot be changed." }, 403);
+    await db.prepare(`INSERT INTO team_roles(user_id,role,granted_by,created_at,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,granted_by=excluded.granted_by,updated_at=excluded.updated_at`)
+      .bind(target, selected, user.id, now(), now()).run();
+    await audit(db, user.id, "role_granted", "user", target, { role: selected });
+    return json({ ok: true });
+  }
+  if (roleMatch && request.method === "DELETE") {
+    if (role !== "owner") return json({ ok: false, error: "Only the Owner can manage roles." }, 403);
+    const target = Number(roleMatch[1]);
+    if (target === Number(env.NOVA_OWNER_ID)) return json({ ok: false, error: "Owner access cannot be removed." }, 403);
+    await db.prepare("DELETE FROM team_roles WHERE user_id=?").bind(target).run();
+    await audit(db, user.id, "role_revoked", "user", target, {});
+    return json({ ok: true });
+  }
+  if (path === "/team/api/tasks" && request.method === "POST") {
+    if (!["owner", "admin", "group_manager"].includes(role)) return json({ ok: false, error: "You do not have permission for this action." }, 403);
+    const body = await request.json().catch(() => ({}));
+    const title = clean(body.title, 160), description = clean(body.description, 2000);
+    if (!title) return json({ ok: false, error: "Task title is required." }, 400);
+    const id = crypto.randomUUID(), stamp = now();
+    await db.prepare("INSERT INTO team_tasks(id,title,description,status,created_by,created_at,updated_at) VALUES(?,?,?,'open',?,?,?)")
+      .bind(id, title, description, user.id, stamp, stamp).run();
+    await audit(db, user.id, "task_created", "task", id, { title });
+    return json({ ok: true, id });
+  }
+  const taskMatch = path.match(/^\/team\/api\/tasks\/([0-9a-f-]+)$/i);
+  if (taskMatch && request.method === "PATCH") {
+    if (!["owner", "admin", "group_manager"].includes(role)) return json({ ok: false, error: "You do not have permission for this action." }, 403);
+    const body = await request.json().catch(() => ({}));
+    const map = { Pending: "open", "In Progress": "in_progress", Completed: "done", Cancelled: "cancelled" };
+    const status = map[String(body.status || "")];
+    if (!status) return json({ ok: false, error: "Invalid task status." }, 400);
+    const id = taskMatch[1];
+    await db.prepare("UPDATE team_tasks SET status=?,updated_at=? WHERE id=?").bind(status, now(), id).run();
+    await audit(db, user.id, "task_updated", "task", id, { status });
+    return json({ ok: true });
+  }
+  if (path === "/team/api/announcements" && request.method === "POST") {
+    if (!["owner", "admin", "channel_manager"].includes(role)) return json({ ok: false, error: "You do not have permission for this action." }, 403);
+    const body = await request.json().catch(() => ({}));
+    const title = clean(body.title, 160), content = clean(body.body, 4000);
+    if (!title || !content) return json({ ok: false, error: "Announcement title and message are required." }, 400);
+    const id = crypto.randomUUID(), stamp = now();
+    await db.prepare("INSERT INTO team_announcements(id,title,content,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .bind(id, title, content, user.id, stamp, stamp).run();
+    await audit(db, user.id, "announcement_created", "announcement", id, { title });
+    return json({ ok: true, id });
+  }
+  return json({ ok: false, error: "Not found." }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") return json({ ok: true, service: "Nova Cloudflare Worker" });
+    if (request.method === "GET" && url.pathname === "/team") {
+      return env.ASSETS.fetch(new Request(new URL("/team_dashboard.html", request.url), request));
+    }
+    if (url.pathname.startsWith("/team/api/")) {
+      try { return await teamApi(request, env, url); }
+      catch (error) { return json({ ok: false, error: "Team API request failed." }, 500); }
+    }
+    if (request.method === "POST" && url.pathname === "/telegram/webhook") {
+      if (!env.TELEGRAM_WEBHOOK_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.TELEGRAM_WEBHOOK_SECRET) {
+        return json({ ok: false, error: "Unauthorized webhook." }, 401);
+      }
+      try {
+        const update = await request.json();
+        await handleUpdate(env, update);
+        return json({ ok: true });
+      } catch {
+        return json({ ok: false, error: "Webhook processing failed." }, 500);
+      }
+    }
+    if (url.pathname === "/bridge/health") return json({ ok: true, service: "Nova Bridge" });
+    return json({ ok: false, error: "Not found." }, 404);
+  },
+};
+
+export { verifyInitData, saveObservedMember, recordMentions, teamApi, handleUpdate, askNova };

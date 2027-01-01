@@ -1,0 +1,21 @@
+name = "nova-team"
+main = "src/index.js"
+compatibility_date = "2026-12-31"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/team", "/team/*", "/telegram/*", "/bridge/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nova-team-db"
+database_id = "23dbd2d4-d947-49f9-875a-3a8c221571ce"
+
+[ai]
+binding = "AI"
+
+[vars]
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+NOVA_OWNER_ID = "8287867336"
