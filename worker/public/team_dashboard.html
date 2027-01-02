@@ -43,9 +43,9 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 .role-tag{background:#edf7f1;color:#16845f;padding:5px 8px;border-radius:20px;font-size:10px;font-weight:700}.empty{color:var(--muted);padding:25px 10px;text-align:center;font-size:12px}
 .view{display:none}.view.active{display:block}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0}.field label{font-size:11px;color:#64746d;font-weight:700}.field input,.field textarea,.field select{width:100%;border:1px solid var(--line);border-radius:9px;padding:11px;background:#fff;outline-color:var(--green)}.field textarea{min-height:90px;resize:vertical}
 .modal-back{position:fixed;inset:0;background:#14231dcc;display:none;align-items:center;justify-content:center;padding:18px;z-index:20}.modal-back.show{display:flex}.modal{width:min(470px,100%);background:white;border-radius:16px;padding:20px;box-shadow:0 20px 60px #0003}.modal h3{margin:0 0 5px}.modal p{font-size:12px;color:var(--muted);line-height:1.5}.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:15px}
-.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#173b2b;color:#fff;padding:11px 16px;border-radius:10px;box-shadow:0 6px 24px #0002;z-index:30;display:none;font-size:12px}.toast.show{display:block}
+.member-tools{display:grid;grid-template-columns:minmax(180px,1.6fr) minmax(170px,1fr) minmax(130px,.7fr) auto auto;gap:9px;align-items:center;margin-bottom:14px}.member-tools input,.member-tools select{min-width:0;width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 11px;background:#fff;color:var(--ink)}.member-table{min-width:850px}.nucs-cell{font-weight:700;color:var(--green)}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#173b2b;color:#fff;padding:11px 16px;border-radius:10px;box-shadow:0 6px 24px #0002;z-index:30;display:none;font-size:12px}.toast.show{display:block}
 @media(max-width:1050px){.stats{grid-template-columns:repeat(2,1fr)}.grid-main,.lower-grid{grid-template-columns:1fr}}
-@media(max-width:700px){.group-toolbar{align-items:stretch}.group-toolbar select{width:100%}.layout{grid-template-columns:1fr}.sidebar{position:fixed;left:-250px;top:0;width:235px;z-index:15;transition:left .22s;box-shadow:12px 0 35px #0001}.sidebar.open{left:0}.hamb{display:block}.topbar{height:64px;padding:0 14px}.page-title{font-size:19px}.welcome,.date{display:none}.top-right{gap:9px}.content{padding:16px 13px 30px}.stats{gap:9px}.stat{padding:13px;min-height:96px}.stat-value{font-size:23px}.stat-icon{width:38px;height:38px}.panel{padding:14px}.chart{height:160px}.chart-foot strong{font-size:11px}.form-grid{grid-template-columns:1fr}}
+@media(max-width:900px){.member-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.member-tools input{grid-column:1/-1}}\n@media(max-width:700px){html,body{max-width:100%;overflow-x:hidden}.layout,main{min-width:0;width:100%}.section-head{align-items:flex-start;flex-direction:column}.topbar{min-width:0}.top-left{min-width:0}.top-right{min-width:0}.user-pill strong{max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.member-tools{grid-template-columns:1fr}.member-tools input{grid-column:auto}.table-wrap{max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}.group-toolbar{align-items:stretch}.group-toolbar select{width:100%}.layout{grid-template-columns:1fr}.sidebar{position:fixed;left:-250px;top:0;width:235px;z-index:15;transition:left .22s;box-shadow:12px 0 35px #0001}.sidebar.open{left:0}.hamb{display:block}.topbar{height:64px;padding:0 14px}.page-title{font-size:19px}.welcome,.date{display:none}.top-right{gap:9px}.content{padding:16px 13px 30px}.stats{gap:9px}.stat{padding:13px;min-height:96px}.stat-value{font-size:23px}.stat-icon{width:38px;height:38px}.panel{padding:14px}.chart{height:160px}.chart-foot strong{font-size:11px}.form-grid{grid-template-columns:1fr}}
 </style></head>
 <body>
 <div class="layout">
@@ -96,7 +96,20 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
     <section class="card panel"><div class="panel-title"><div><strong>Latest Tasks</strong><div class="panel-sub">Team work at a glance</div></div><button class="btn ghost" onclick="navigate('tasks')">View all →</button></div><div class="activity-list" id="recentTasks"><div class="empty">No tasks created yet.</div></div></section>
    </div>
   </section>
-  <section class="view" id="view-members"><div class="section-head"><div><h2>Team Members</h2><p>Search the roster by member name or Telegram ID across all connected groups. Use /syncmembers in Nova to refresh every group.</p></div><span class="role-tag" id="membersCountLabel">0 memberships</span></div><div class="card panel"><div style="display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap"><input id="memberSearch" type="search" placeholder="Search name or Telegram ID…" autocomplete="off" oninput="searchMembers(this.value)" style="flex:1;min-width:190px;border:1px solid var(--line);border-radius:10px;padding:11px 13px;font:inherit;background:var(--white);color:var(--ink)"><button class="btn ghost" type="button" onclick="document.getElementById('memberSearch').value='';searchMembers('')">Clear</button></div><div class="table-wrap"><table><thead><tr><th>NAME</th><th>TELEGRAM ID</th><th>GROUP</th><th>LAST SEEN</th></tr></thead><tbody id="membersTable"></tbody></table></div><div style="display:flex;justify-content:center;padding-top:14px"><button class="btn soft" id="loadMoreMembersBtn">Load more members</button></div></div></section>
+  <section class="view" id="view-members">
+   <div class="section-head"><div><h2>Member Management</h2><p>Manage NUCS IDs and member status. Historical Notion records are included.</p></div><span class="role-tag" id="membersCountLabel">0 memberships</span></div>
+   <div class="card panel">
+    <div class="member-tools">
+     <input id="memberSearch" type="search" placeholder="Search name, Telegram ID or NUCS ID…" autocomplete="off" oninput="searchMembers(this.value)">
+     <select id="memberGroupFilter" aria-label="Filter members by group"><option value="all">All groups · include history</option></select>
+     <select id="memberStatusFilter" aria-label="Filter members by status"><option value="all">All statuses</option><option>Active</option><option>Inactive</option><option>Bot</option><option>Deleted</option></select>
+     <button class="btn ghost" type="button" onclick="clearMemberFilters()">Clear filters</button>
+     <button class="btn soft" type="button" id="exportMembersBtn">↓ Export CSV</button>
+    </div>
+    <div class="table-wrap"><table class="member-table"><thead><tr><th>MEMBER</th><th>NUCS ID</th><th>TELEGRAM ID</th><th>GROUP</th><th>STATUS</th><th>LAST SEEN</th><th>ACTION</th></tr></thead><tbody id="membersTable"></tbody></table></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:14px;flex-wrap:wrap"><small class="panel-sub">Only Owner/Admin can edit NUCS ID and status. Saved changes are recorded in Activity Logs.</small><button class="btn soft" id="loadMoreMembersBtn">Load more</button></div>
+   </div>
+  </section>
   <section class="view" id="view-roles"><div class="section-head"><div><h2>Admin &amp; Roles</h2><p>Only the Owner can grant or revoke elevated roles.</p></div><button class="btn" id="addRoleBtn">＋ Add Admin</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>USER</th><th>TELEGRAM ID</th><th>ROLE</th><th>ADDED</th><th>ACTION</th></tr></thead><tbody id="rolesTable"></tbody></table></div></div></section>
   <section class="view" id="view-tasks"><div class="section-head"><div><h2>Tasks</h2><p>Create and track team work.</p></div><button class="btn" id="addTaskBtn">＋ New Task</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>STATUS</th><th>CREATED</th><th>UPDATE</th></tr></thead><tbody id="tasksTable"></tbody></table></div></div></section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
@@ -106,7 +119,7 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 </div>
 <div class="modal-back" id="modalBack"><div class="modal" id="modal"></div></div><div class="toast" id="toast"></div>
 <script>
-const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';let memberOffset=0;let memberRows=[];let memberTotal=0;let memberQuery='';let memberRequest=0;let memberSearchTimer=null;
+const tg=window.Telegram?.WebApp;const initData=tg?.initData||'';let data=null;let currentView='dashboard';let selectedGroup='all';let memberOffset=0;let memberRows=[];let memberTotal=0;let memberQuery='';let memberRequest=0;let memberSearchTimer=null;let memberGroupFilter='all';let memberStatusFilter='all';
 tg?.ready();tg?.expand();
 document.getElementById('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -118,6 +131,31 @@ document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',(
 document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
 function emptyRow(cols,msg){return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>'}
 function statusClass(s){return s==='Completed'?'':s==='In Progress'?'progress':'pending'}
+function renderMemberFilter(){
+ const select=document.getElementById('memberGroupFilter');if(!select||!data)return;
+ const wanted=memberGroupFilter;
+ select.innerHTML='<option value="all">All groups · include history</option>'+data.groups.map(g=>'<option value="'+g.chat_id+'">'+esc(g.title||('Group '+g.chat_id))+(g.status==='active'?'':' · History')+'</option>').join('');
+ select.value=wanted;memberGroupFilter=select.value||'all';
+}
+function renderMembersTable(){
+ const rows=memberRows.filter(m=>memberStatusFilter==='all'||m.member_status===memberStatusFilter);
+ document.getElementById('membersTable').innerHTML=rows.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong><div class="panel-sub">'+(m.username?'@'+esc(m.username):'No username')+'</div></td><td><span class="nucs-cell">'+esc(m.nucs_id||'Not entered')+'</span></td><td>'+m.user_id+'</td><td>'+esc(m.group_title||'—')+(m.group_status==='inactive'?'<div class="panel-sub">Historical</div>':'')+'</td><td><span class="status '+(m.member_status==='Active'?'':'pending')+'">'+esc(m.member_status)+'</span></td><td>'+date(m.seen)+'</td><td><button class="btn ghost" onclick="editMember('+m.chat_id+','+m.user_id+')">Edit</button></td></tr>').join('')||emptyRow(7,'No members match these filters.');
+}
+function editMember(chatId,userId){
+ const m=memberRows.find(x=>Number(x.chat_id)===Number(chatId)&&Number(x.user_id)===Number(userId));if(!m)return;
+ document.getElementById('modal').innerHTML='<h3>Edit Member</h3><p>'+esc(m.name)+' · Telegram ID '+m.user_id+'</p><div class="field"><label>NUCS ID</label><input id="editNucsId" maxlength="40" value="'+esc(m.nucs_id||'')+'" placeholder="NUCS-2610962"></div><div class="field"><label>Member Status</label><select id="editMemberStatus"><option '+(m.member_status==='Active'?'selected':'')+'>Active</option><option '+(m.member_status==='Inactive'?'selected':'')+'>Inactive</option><option '+(m.member_status==='Bot'?'selected':'')+'>Bot</option><option '+(m.member_status==='Deleted'?'selected':'')+'>Deleted</option></select></div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveMember('+chatId+','+userId+')">Save changes</button></div>';
+ document.getElementById('modalBack').classList.add('show');
+}
+async function saveMember(chatId,userId){
+ try{await api('members/'+chatId+'/'+userId,'PATCH',{nucs_id:document.getElementById('editNucsId').value,member_status:document.getElementById('editMemberStatus').value});closeModal();showToast('Member record saved.');await loadMembers(true);if(data)await loadData()}catch(e){showToast(e.message)}
+}
+function clearMemberFilters(){memberQuery='';memberGroupFilter='all';memberStatusFilter='all';document.getElementById('memberSearch').value='';document.getElementById('memberGroupFilter').value='all';document.getElementById('memberStatusFilter').value='all';loadMembers(true)}
+function exportMembersCsv(){
+ const rows=memberRows.filter(m=>memberStatusFilter==='all'||m.member_status===memberStatusFilter);
+ const values=[['Name','NUCS ID','Telegram User ID','Username','Group','Status','Last Seen'],...rows.map(m=>[m.name,m.nucs_id,m.user_id,m.username,m.group_title,m.member_status,m.seen])];
+ const csv=values.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='nova-members.csv';link.click();URL.revokeObjectURL(link.href);
+}
 function render(){
  const s=data.stats,u=data.user;const initial=(u.name||'N').trim().charAt(0).toUpperCase();
  ['sideAvatar','topAvatar'].forEach(id=>document.getElementById(id).textContent=initial);
@@ -130,7 +168,7 @@ function render(){
  const wanted=String(data.selected_group??selectedGroup??'all');
  filter.innerHTML='<option value="all">All active groups</option>'+data.groups.filter(g=>g.status==='active').map(g=>'<option value="'+g.chat_id+'">'+esc(g.title||('Group '+g.chat_id))+'</option>').join('');
  filter.value=wanted;selectedGroup=filter.value||'all';
- document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" '+(g.status==='active'?'onclick="selectGroup('+g.chat_id+')"':'disabled')+'><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><small>'+Number(g.members_count||0).toLocaleString()+' members · '+Number(g.messages_week||0).toLocaleString()+' messages · '+Number(g.mentions_week||0).toLocaleString()+' mentions</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
+ renderMemberFilter();document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" '+(g.status==='active'?'onclick="selectGroup('+g.chat_id+')"':'disabled')+'><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><small>'+Number(g.members_count||0).toLocaleString()+' members · '+Number(g.messages_week||0).toLocaleString()+' messages · '+Number(g.mentions_week||0).toLocaleString()+' mentions</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
  document.getElementById('statMembers').textContent=s.members.toLocaleString();document.getElementById('statActive').textContent=s.active.toLocaleString();document.getElementById('statMessages').textContent=(s.messages_week||0).toLocaleString();document.getElementById('statMentions').textContent=(s.mentions_week||0).toLocaleString();document.getElementById('statMentioned').textContent=(s.mentions_received_week||0).toLocaleString();document.getElementById('statPending').textContent=s.tasks_pending.toLocaleString();document.getElementById('statAnnouncements').textContent=s.announcements.toLocaleString();
  document.getElementById('pendingFoot').textContent=s.tasks_pending;document.getElementById('progressFoot').textContent=s.tasks_progress;document.getElementById('doneFoot').textContent=s.tasks_done;
  const vals=[s.tasks_pending,s.tasks_progress,s.tasks_done],max=Math.max(1,...vals);
@@ -172,12 +210,11 @@ async function loadMembers(reset=false){
  if(reset){memberOffset=0;memberRows=[]}
  const requestId=++memberRequest;
  try{
-  const q='group_id='+encodeURIComponent(selectedGroup)+'&limit=100&offset='+memberOffset+'&q='+encodeURIComponent(memberQuery);
+  const q='group_id='+encodeURIComponent(memberGroupFilter)+'&include_history=1&limit=100&offset='+memberOffset+'&q='+encodeURIComponent(memberQuery)+'&status='+encodeURIComponent(memberStatusFilter);
   const result=await api('members?'+q);
   if(requestId!==memberRequest)return;
   memberRows=reset?result.members:memberRows.concat(result.members);
-  memberTotal=result.total;memberOffset=memberRows.length;
-  document.getElementById('membersTable').innerHTML=memberRows.map(m=>'<tr><td><strong>'+esc(m.name)+'</strong></td><td>'+m.user_id+'</td><td>'+esc(m.group_title||'—')+'</td><td>'+date(m.seen)+'</td></tr>').join('')||emptyRow(4,memberQuery?'No members match this search.':'No members found. Run /syncmembers in Nova to scan the full rosters.');
+  memberTotal=result.total;memberOffset=memberRows.length;renderMembersTable();
   document.getElementById('membersCountLabel').textContent=memberTotal.toLocaleString()+' memberships';
   const more=document.getElementById('loadMoreMembersBtn');more.style.display=memberOffset<memberTotal?'':'none';
  }catch(e){if(requestId===memberRequest)showToast(e.message)}
@@ -188,6 +225,9 @@ function searchMembers(value){
  memberSearchTimer=setTimeout(()=>loadMembers(true),250);
 }
 document.getElementById('loadMoreMembersBtn').addEventListener('click',()=>loadMembers(false));
+document.getElementById('memberGroupFilter').addEventListener('change',e=>{memberGroupFilter=e.target.value;loadMembers(true)});
+document.getElementById('memberStatusFilter').addEventListener('change',e=>{memberStatusFilter=e.target.value;loadMembers(true)});
+document.getElementById('exportMembersBtn').addEventListener('click',exportMembersCsv);
 function selectGroup(id){selectedGroup=String(id);loadData()}
 document.getElementById('groupFilter').addEventListener('change',e=>{selectedGroup=e.target.value;loadData()});
 async function revokeRole(id){if(!confirm('Revoke elevated role for Telegram ID '+id+'?'))return;try{await api('roles/'+id,'DELETE');showToast('Role revoked.');await loadData()}catch(e){showToast(e.message)}}
