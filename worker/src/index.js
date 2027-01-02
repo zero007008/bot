@@ -400,7 +400,11 @@ async function teamApi(request, env, url) {
       COALESCE(MAX(m.name),CAST(r.user_id AS TEXT)) AS display_name,COALESCE(MAX(m.username),'') AS username
       FROM team_roles r LEFT JOIN members m ON m.user_id=r.user_id GROUP BY r.user_id,r.role,r.created_at ORDER BY r.created_at DESC`).all()).results || [];
     const rolesList = [{ user_id: Number(env.NOVA_OWNER_ID), display_name: "Project Owner", username: "", role: "Owner", created_at: "Protected" },
-      ...rolesRows.map((r) => ({ ...r, role: ROLE_LABELS[r.role] || r.role }))];
+      ...await Promise.all(rolesRows.map(async (r) => {
+        const profile = await db.prepare("SELECT value FROM bot_settings WHERE key=?").bind("team_role_profile:" + r.user_id).first();
+        let saved = {}; try { saved = JSON.parse(profile?.value || "{}"); } catch {}
+        return { ...r, display_name: saved.display_name || r.display_name, username: saved.username || r.username, role: ROLE_LABELS[r.role] || r.role };
+      }))];
     const announcements = (await db.prepare("SELECT id,title,content AS body,created_by,created_at FROM team_announcements ORDER BY created_at DESC LIMIT 5").all()).results || [];
     const logs = (await db.prepare("SELECT actor_user_id AS actor_id,action,target_id AS target,details_json AS details,created_at FROM team_audit_logs ORDER BY created_at DESC LIMIT 8").all()).results || [];
     const tasksOut = tasks.map((t) => ({ ...t, status: ({ open: "Pending", in_progress: "In Progress", done: "Completed", cancelled: "Cancelled" })[t.status] || t.status }));
@@ -483,13 +487,27 @@ async function teamApi(request, env, url) {
   if (path === "/team/api/roles" && request.method === "POST") {
     if (role !== "owner") return json({ ok: false, error: "Only the Owner can manage roles." }, 403);
     const body = await request.json().catch(() => ({}));
-    const target = Number(body.user_id), selected = String(body.role || "").trim();
-    if (!Number.isSafeInteger(target) || target <= 0 || !ASSIGNABLE_ROLES.has(selected)) return json({ ok: false, error: "Enter a valid Telegram numeric ID and an allowed role." }, 400);
+    const target = Number(String(body.user_id || "").trim());
+    const rawRole = String(body.role || "").trim().toLowerCase();
+    const roleAliases = { "admin":"admin", "channel manager":"channel_manager", "channel_manager":"channel_manager", "group manager":"group_manager", "group_manager":"group_manager", "moderator":"moderator" };
+    const selected = roleAliases[rawRole] || "";
+    const displayName = clean(body.display_name, 120);
+    const username = clean(String(body.username || "").replace(/^@/, ""), 64).replace(/[^A-Za-z0-9_]/g, "");
+    if (!Number.isSafeInteger(target) || target <= 0 || !ASSIGNABLE_ROLES.has(selected)) return json({ ok: false, error: "Telegram Numeric ID မှန်ကန်စွာထည့်ပြီး Role ကိုရွေးပါ။ Username တစ်ခုတည်းဖြင့် Telegram ID ကို အစားထိုး၍မရပါ။" }, 400);
     if (target === Number(env.NOVA_OWNER_ID)) return json({ ok: false, error: "Owner role is protected and cannot be changed." }, 403);
+    const stamp = now();
     await db.prepare(`INSERT INTO team_roles(user_id,role,granted_by,created_at,updated_at) VALUES(?,?,?,?,?)
       ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,granted_by=excluded.granted_by,updated_at=excluded.updated_at`)
-      .bind(target, selected, user.id, now(), now()).run();
-    await audit(db, user.id, "role_granted", "user", target, { role: selected });
+      .bind(target, selected, user.id, stamp, stamp).run();
+    const profileKey = "team_role_profile:" + target;
+    const existingProfile = await db.prepare("SELECT value FROM bot_settings WHERE key=?").bind(profileKey).first();
+    let profile = {}; try { profile = JSON.parse(existingProfile?.value || "{}"); } catch {}
+    if (displayName) profile.display_name = displayName;
+    if (username) profile.username = username;
+    profile.updated_at = stamp;
+    await db.prepare("INSERT INTO bot_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+      .bind(profileKey, JSON.stringify(profile), stamp).run();
+    await audit(db, user.id, "role_granted", "user", target, { role: selected, username: username || null, display_name: displayName || null });
     return json({ ok: true });
   }
   if (roleMatch && request.method === "DELETE") {
