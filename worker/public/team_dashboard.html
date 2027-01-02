@@ -133,6 +133,7 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
   <button data-view="members"><span class="ico">♙</span>Team Members</button>
   <button data-view="roles"><span class="ico">♧</span>Admin &amp; Roles</button>
   <button data-view="tasks"><span class="ico">☑</span>Tasks</button>
+  <button data-view="saved" id="savedNavBtn" style="display:none"><span class="ico">▣</span>Saved Messages</button>
   <button data-view="announcements"><span class="ico">▤</span>Announcements</button>
   <button data-view="broadcast"><span class="ico">➤</span>Broadcast</button>
   <button data-view="activity"><span class="ico">◷</span>Activity Logs</button>
@@ -206,6 +207,12 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
      <p class="panel-sub">For photos, videos, documents or forwarded content: send the content to Nova in Telegram, reply to it with <strong>/broadcast</strong>. The bot copies that message to every active group.</p>
     </div><div id="broadcastResult" class="broadcast-result" aria-live="polite"></div>
    </div></section>
+  <section class="view" id="view-saved">
+   <div class="section-head"><div><h2>Saved Messages</h2><p>Messages saved from Telegram into Nova's database.</p></div><span class="panel-sub" id="savedCountLabel">0 saved</span></div>
+   <div class="card panel" style="margin-bottom:14px"><div class="field"><label for="savedSearch">SEARCH SAVED MESSAGES</label><input id="savedSearch" placeholder="Search text, sender, group or media type…"></div></div>
+   <div id="savedMessageList" class="activity-list"></div>
+   <div style="display:flex;justify-content:center;margin-top:14px"><button class="btn ghost" id="loadMoreSavedBtn" style="display:none">Load more</button></div>
+  </section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
   <section class="view" id="view-activity"><div class="section-head"><div><h2>Activity Logs</h2><p>Audit trail for administrative actions.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>ACTOR ID</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody id="logsTable"></tbody></table></div></div></section>
  </div>
@@ -220,7 +227,7 @@ function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function date(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?'—':d.toLocaleString()}
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2600)}
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
-function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',broadcast:'Broadcast',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
+function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',saved:'Saved Messages',announcements:'Announcements',broadcast:'Broadcast',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true);if(view==='saved')loadSavedMessages(true)}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
 document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
 document.addEventListener('click',e=>{const side=document.getElementById('sidebar');if(side.classList.contains('open')&&!side.contains(e.target)&&!e.target.closest('#hamb'))side.classList.remove('open')});
@@ -289,6 +296,7 @@ function render(){
  document.getElementById('addRoleBtn').style.display=data.role==='Owner'?'':'none';
  document.getElementById('addTaskBtn').style.display=['Owner','Admin','Group Manager'].includes(data.role)?'':'none';
  document.getElementById('addAnnouncementBtn').style.display=['Owner','Admin','Channel Manager'].includes(data.role)?'':'none';
+ document.getElementById('savedNavBtn').style.display=['Owner','Admin'].includes(data.role)?'':'none';
 }
 async function setupTestWebhook(){
  const button=document.getElementById('setupWebhookBtn');button.disabled=true;button.textContent='Connecting…';
@@ -305,6 +313,28 @@ async function checkWebhookStatus(){
 }
 document.getElementById('setupWebhookBtn').addEventListener('click',setupTestWebhook);
 document.getElementById('webhookInfoBtn').addEventListener('click',checkWebhookStatus);
+let savedOffset=0,savedTotal=0,savedQuery="",savedSearchTimer=null;
+async function loadSavedMessages(reset=false){
+ if(reset)savedOffset=0;
+ const list=document.getElementById('savedMessageList');
+ try{
+  const query='limit=30&offset='+savedOffset+'&q='+encodeURIComponent(savedQuery)+'&group_id='+encodeURIComponent(selectedGroup);
+  const result=await api('saved-messages?'+query);
+  savedTotal=result.total||0;
+  const rows=result.messages||[];
+  const cards=rows.map(m=>'<article class="card panel"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><strong>'+esc(m.sender_name||m.sender_id||'Unknown sender')+'</strong><span class="role-tag">'+esc(m.content_type)+'</span></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);line-height:1.6">'+esc(m.text_content||('['+m.content_type+' message'+']'))+'</p><div class="panel-sub">'+esc(m.group_title||m.chat_id)+' · '+date(m.original_date||m.saved_at)+'</div><div class="panel-sub">Saved by '+esc(m.saved_by_name||m.saved_by)+' · '+date(m.saved_at)+'</div></article>').join('');
+  if(reset)list.innerHTML=cards||'<div class="card panel empty">No saved messages found.</div>';else if(cards)list.insertAdjacentHTML('beforeend',cards);
+  document.getElementById('savedCountLabel').textContent=savedTotal.toLocaleString()+' saved';
+  savedOffset+=rows.length;
+  document.getElementById('loadMoreSavedBtn').style.display=savedOffset<savedTotal?'':'none';
+ }catch(e){showToast('Saved Messages: '+e.message)}
+}
+document.getElementById('savedSearch').addEventListener('input',e=>{
+ savedQuery=String(e.target.value||'').trim();
+ if(savedSearchTimer)clearTimeout(savedSearchTimer);
+ savedSearchTimer=setTimeout(()=>loadSavedMessages(true),300);
+});
+document.getElementById('loadMoreSavedBtn').addEventListener('click',()=>loadSavedMessages(false));
 async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true)}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
 async function loadMembers(reset=false){
  if(reset){memberOffset=0;memberRows=[]}
