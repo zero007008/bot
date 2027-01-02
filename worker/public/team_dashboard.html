@@ -210,7 +210,8 @@ function showToast(t){const el=document.getElementById('toast');el.textContent=t
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
 function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
-document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');\ndocument.addEventListener('click',e=>{const side=document.getElementById('sidebar');if(side.classList.contains('open')&&!side.contains(e.target)&&!e.target.closest('#hamb'))side.classList.remove('open')});
+document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
+document.addEventListener('click',e=>{const side=document.getElementById('sidebar');if(side.classList.contains('open')&&!side.contains(e.target)&&!e.target.closest('#hamb'))side.classList.remove('open')});
 function emptyRow(cols,msg){return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>'}
 function statusClass(s){return s==='Completed'?'':s==='In Progress'?'progress':'pending'}
 function renderMemberFilter(){
