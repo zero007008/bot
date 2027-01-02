@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#07845f"><title>Nova · Team Dashboard</title>
+<meta name="theme-color" content="#080808"><title>Nova · Team Dashboard</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{--green:#07845f;--green2:#0aa477;--mint:#e7f5ef;--ink:#182a25;--muted:#71817b;--line:#e5ece8;--bg:#f5f8f6;--white:#fff;--amber:#f2b94b;--red:#dc6666;--shadow:0 5px 22px #173b2b0b}
+:root{--green:#d9a900;--green2:#f1c62b;--mint:#fff5d6;--ink:#171717;--muted:#6d6a60;--line:#e8dfc6;--bg:#f7f6f1;--white:#fff;--amber:#e9b51b;--red:#dc6666;--shadow:0 5px 22px #17120a12;--black:#080808;--gold:#e4b51d;--gold-soft:#fff1bd}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
 button,input,textarea,select{font:inherit}button{cursor:pointer;border:0}
 .layout{display:grid;grid-template-columns:228px minmax(0,1fr);min-height:100vh}
@@ -46,11 +46,86 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
 .member-tools{display:grid;grid-template-columns:minmax(180px,1.6fr) minmax(170px,1fr) minmax(130px,.7fr) auto auto;gap:9px;align-items:center;margin-bottom:14px}.member-tools input,.member-tools select{min-width:0;width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 11px;background:#fff;color:var(--ink)}.member-table{min-width:850px}.nucs-cell{font-weight:700;color:var(--green)}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#173b2b;color:#fff;padding:11px 16px;border-radius:10px;box-shadow:0 6px 24px #0002;z-index:30;display:none;font-size:12px}.toast.show{display:block}
 @media(max-width:1050px){.stats{grid-template-columns:repeat(2,1fr)}.grid-main,.lower-grid{grid-template-columns:1fr}}
 @media(max-width:900px){.member-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.member-tools input{grid-column:1/-1}}\n@media(max-width:700px){html,body{max-width:100%;overflow-x:hidden}.layout,main{min-width:0;width:100%}.section-head{align-items:flex-start;flex-direction:column}.topbar{min-width:0}.top-left{min-width:0}.top-right{min-width:0}.user-pill strong{max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.member-tools{grid-template-columns:1fr}.member-tools input{grid-column:auto}.table-wrap{max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}.group-toolbar{align-items:stretch}.group-toolbar select{width:100%}.layout{grid-template-columns:1fr}.sidebar{position:fixed;left:-250px;top:0;width:235px;z-index:15;transition:left .22s;box-shadow:12px 0 35px #0001}.sidebar.open{left:0}.hamb{display:block}.topbar{height:64px;padding:0 14px}.page-title{font-size:19px}.welcome,.date{display:none}.top-right{gap:9px}.content{padding:16px 13px 30px}.stats{gap:9px}.stat{padding:13px;min-height:96px}.stat-value{font-size:23px}.stat-icon{width:38px;height:38px}.panel{padding:14px}.chart{height:160px}.chart-foot strong{font-size:11px}.form-grid{grid-template-columns:1fr}}
+
+/* Black & gold management theme */
+body{background:#f6f5f0;color:#171717}
+.sidebar{background:#080808;border-right:1px solid #2d2b23;color:#fff;padding:22px 13px}
+.brand{border-bottom:1px solid #2d2b23;padding:4px 7px 20px}
+.logo{background:#17140b;color:#e7bb27;border:1px solid #6c5616;border-radius:12px}
+.brand strong{color:#fff;font-size:19px}.brand small{color:#aaa;letter-spacing:1.1px;font-size:9px}
+.nav{gap:7px}.nav button{color:#e7e4dc;border-radius:10px;padding:12px 13px;font-size:13px}
+.nav button.active,.nav button:hover{background:linear-gradient(100deg,#e5b51b,#f5d65c);color:#090909;box-shadow:0 5px 15px #d9a90028}
+.nav .ico{font-size:18px;color:inherit}
+.side-help{background:linear-gradient(145deg,#19170f,#0b0b0b);border:1px solid #5b4918;border-radius:13px;position:relative;overflow:hidden}
+.side-help:before{content:"";position:absolute;left:-15px;right:-15px;top:0;height:4px;background:linear-gradient(90deg,#98720a,#f2d35b,#98720a)}
+.side-help strong{color:#f1cb45}.side-help p{color:#c9c4b7}.side-help button{background:#e8ba24;color:#090909}
+.profile{border-top:1px solid #2d2b23;padding:14px 5px 0}.profile strong{color:#fff}.profile small{color:#d6b63d}
+.avatar{background:#211d10;color:#f1cb45;border:1px solid #655016}
+.topbar{background:#080808;border-bottom:3px solid #d8aa17;color:#fff;padding:0 28px}
+.page-title{color:#fff}.welcome{color:#b9b5aa}
+.hamb{background:#1b1a16;color:#f2cf4b;border:1px solid #51431b}
+.top-right .date{color:#d1c9ae}.user-pill .avatar{background:#e4b51d;color:#090909;border:0}
+.user-pill strong{color:#fff}.user-pill small{color:#d9c477!important}
+.content{padding:24px 26px 42px}
+.section-head h2{font-size:20px;letter-spacing:-.45px}.section-head p{font-size:12px}
+.btn{background:#e5b51b;color:#080808;box-shadow:0 4px 12px #c49a1a26}.btn:hover{background:#f1ca42}
+.btn.soft{background:#fff2c1;color:#6e5100}.btn.ghost{background:#fff;color:#29261d;border:1px solid #e4d9b8}
+.card{border:1px solid #e8e1d1;border-radius:14px;box-shadow:0 4px 18px #251d0c0d}
+.stat{background:linear-gradient(115deg,#fff 0%,#fffdf5 78%,#f8e5a4 100%);border-color:#e9dfc4;min-height:112px;padding:18px}
+.stat-icon{background:#090909;color:#f1c82f;border-radius:50%;width:49px;height:49px}
+.stat-label{color:#575348}.stat-value{color:#090909;font-size:29px}
+.trend{background:#fff1bd;color:#785b00}
+.panel{padding:0 0 14px;overflow:hidden}
+.panel-title{background:#080808;color:#fff;padding:13px 16px;margin:-1px -1px 0;border-bottom:3px solid #d8aa17;min-height:49px}
+.panel-title strong{font-size:15px;color:#fff}.panel-title .panel-sub{color:#c5c0b4}
+.panel-title .btn.ghost{background:#e8b91f;color:#080808;border:0}
+.panel > .table-wrap,.panel > .chart,.panel > .chart-foot,.panel > .activity-list,.panel > .group-grid,.panel > .member-tools,.panel > .member-table,.panel > .empty{margin-left:15px;margin-right:15px}
+.group-toolbar select,.member-tools input,.member-tools select,.field input,.field textarea,.field select{border-color:#e4d9b8;background:#fffdf8;color:#171717}
+.group-toolbar label{color:#77601b;letter-spacing:.6px}
+.group-card{border-color:#e6d9ad;background:linear-gradient(135deg,#fff,#fffaf0);border-radius:12px}
+.group-card:hover:not(:disabled){border-color:#d4a514;box-shadow:0 8px 22px #9d791b1a}
+.group-status{background:#fff0b9;color:#745500}.group-status.off{background:#eeeae0;color:#777}
+.chart{border-bottom-color:#e7dec8}.bar{background:linear-gradient(180deg,#f4d15c,#d9a900);border-radius:5px 5px 0 0}
+.chart-foot div+div{border-color:#eee4cb}
+.chart-foot strong{color:#181818}
+.activity-icon{background:#fff1bd;color:#896600}
+.status{background:#edf7ee;color:#21834e}.status.pending{background:#fff2c6;color:#936900}.status.progress{background:#eaf0ff;color:#4d78bd}
+.role-tag{background:#fff1bd;color:#755800}
+th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
+.empty{color:#898273}
+.member-tools{padding-top:14px}
+.member-table{min-width:900px}
+.modal{border:1px solid #e8d9aa}.modal h3{color:#171717}
+.toast{background:#111;color:#f5d14f;border:1px solid #6f5717}
+.quick-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:14px}
+.quick-action{min-width:0;min-height:94px;border:1px solid #e3c85c;border-radius:12px;background:linear-gradient(145deg,#fffef9,#fff8dc);color:#16130a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:12px;box-shadow:0 3px 12px #b28a1710}
+.quick-action:hover{border-color:#c29400;background:#fff1b8;transform:translateY(-1px)}
+.quick-action .quick-icon{width:35px;height:35px;border-radius:50%;background:#0a0a0a;color:#f2ca37;display:grid;place-items:center;font-size:18px}
+.group-ring{display:flex;align-items:center;justify-content:center;gap:24px;min-height:190px;padding:16px}
+.donut{width:150px;height:150px;border-radius:50%;display:grid;place-items:center;flex:none;background:conic-gradient(#d8a900 0 75%,#d9d9d9 75% 100%);position:relative}
+.donut:before{content:"";position:absolute;inset:20px;background:#fff;border-radius:50%}
+.donut-center{z-index:1;text-align:center;font-weight:800;font-size:25px;color:#111}
+.donut-center small{display:block;font-size:11px;font-weight:600;color:#777}
+.legend{display:grid;gap:13px}.legend-item{display:flex;align-items:center;gap:9px;font-size:12px;color:#3d392f}.legend-dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#d8a900}.legend-dot.grey{background:#c9c9c9}
+@media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.quick-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){
+ .topbar{padding:0 13px}.content{padding:16px 12px 28px}
+ .sidebar{left:-260px;width:245px}.sidebar.open{left:0}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .stat{padding:12px;min-height:96px}.stat-value{font-size:23px}.stat-icon{width:38px;height:38px;font-size:18px}
+ .panel{padding-bottom:12px}.panel-title{padding:12px 13px}
+ .group-ring{gap:14px;justify-content:flex-start;flex-wrap:wrap}.donut{width:124px;height:124px}.donut:before{inset:17px}
+ .quick-actions{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+ .quick-action{min-height:88px}
+ .section-head{align-items:flex-start;flex-direction:column}
+ .table-wrap{max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+}
+
 </style></head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="sidebar">
- <div class="brand"><div class="logo">✦</div><div><strong>Nova<span style="color:var(--green)">Team</span></strong><small>Team Management</small></div></div>
+ <div class="brand"><div class="logo">✦</div><div><strong>Nova<span style="color:var(--gold)">Team</span></strong><small>TEAM MANAGEMENT</small></div></div>
  <nav class="nav">
   <button class="active" data-view="dashboard"><span class="ico">▦</span>Dashboard</button>
   <button data-view="members"><span class="ico">♙</span>Team Members</button>
@@ -89,11 +164,18 @@ main{min-width:0}.topbar{height:72px;background:#fff;border-bottom:1px solid var
      <div class="chart" id="taskChart"><div class="empty">Loading chart…</div></div>
      <div class="chart-foot"><div><small>Pending</small><strong id="pendingFoot">0</strong></div><div><small>In Progress</small><strong id="progressFoot">0</strong></div><div><small>Completed</small><strong id="doneFoot">0</strong></div></div>
     </section>
-    <section class="card panel"><div class="panel-title"><div><strong>Recent Activity</strong><div class="panel-sub">Latest team actions</div></div><button class="btn ghost" onclick="navigate('activity')">View all</button></div><div class="activity-list" id="recentActivity"><div class="empty">No activity yet.</div></div></section>
+    <section class="card panel"><div class="panel-title"><div><strong>Group Status</strong><div class="panel-sub">Connected vs historical groups</div></div><span class="role-tag">Live</span></div>
+     <div class="group-ring"><div class="donut" id="groupDonut"><div class="donut-center"><span id="groupTotal">0</span><small>Groups</small></div></div><div class="legend"><div class="legend-item"><span class="legend-dot"></span><span>Connected <strong id="connectedGroupCount">0</strong></span></div><div class="legend-item"><span class="legend-dot grey"></span><span>Historical <strong id="historyGroupCount">0</strong></span></div></div></div>
+    </section>
    </div>
    <div class="lower-grid">
-    <section class="card panel"><div class="panel-title"><div><strong>Recent Team Members</strong><div class="panel-sub">Latest seen in the connected group</div></div><button class="btn ghost" onclick="navigate('members')">View all →</button></div><div class="table-wrap"><table><thead><tr><th>MEMBER</th><th>TELEGRAM ID</th><th>LAST SEEN</th></tr></thead><tbody id="recentMembers"></tbody></table></div></section>
-    <section class="card panel"><div class="panel-title"><div><strong>Latest Tasks</strong><div class="panel-sub">Team work at a glance</div></div><button class="btn ghost" onclick="navigate('tasks')">View all →</button></div><div class="activity-list" id="recentTasks"><div class="empty">No tasks created yet.</div></div></section>
+    <section class="card panel"><div class="panel-title"><div><strong>Recent Activity</strong><div class="panel-sub">Latest team actions</div></div><button class="btn ghost" onclick="navigate('activity')">View all →</button></div><div class="activity-list" id="recentActivity"><div class="empty">No activity yet.</div></div></section>
+    <section class="card panel"><div class="panel-title"><div><strong>Quick Actions</strong><div class="panel-sub">Common management shortcuts</div></div><span class="role-tag">Shortcuts</span></div><div class="quick-actions">
+     <button class="quick-action" onclick="navigate('members')"><span class="quick-icon">♙</span>Manage Members</button>
+     <button class="quick-action" id="quickTaskBtn" onclick="openModal('task')"><span class="quick-icon">☑</span>New Task</button>
+     <button class="quick-action" id="quickAnnouncementBtn" onclick="openModal('announcement')"><span class="quick-icon">▤</span>Announcement</button>
+     <button class="quick-action" onclick="navigate('roles')"><span class="quick-icon">♧</span>Manage Roles</button>
+    </div></section>
    </div>
   </section>
   <section class="view" id="view-members">
@@ -128,7 +210,7 @@ function showToast(t){const el=document.getElementById('toast');el.textContent=t
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
 function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
-document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
+document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');\ndocument.addEventListener('click',e=>{const side=document.getElementById('sidebar');if(side.classList.contains('open')&&!side.contains(e.target)&&!e.target.closest('#hamb'))side.classList.remove('open')});
 function emptyRow(cols,msg){return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>'}
 function statusClass(s){return s==='Completed'?'':s==='In Progress'?'progress':'pending'}
 function renderMemberFilter(){
@@ -168,7 +250,15 @@ function render(){
  const wanted=String(data.selected_group??selectedGroup??'all');
  filter.innerHTML='<option value="all">All active groups</option>'+data.groups.filter(g=>g.status==='active').map(g=>'<option value="'+g.chat_id+'">'+esc(g.title||('Group '+g.chat_id))+'</option>').join('');
  filter.value=wanted;selectedGroup=filter.value||'all';
- renderMemberFilter();document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" '+(g.status==='active'?'onclick="selectGroup('+g.chat_id+')"':'disabled')+'><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><small>'+Number(g.members_count||0).toLocaleString()+' members · '+Number(g.messages_week||0).toLocaleString()+' messages · '+Number(g.mentions_week||0).toLocaleString()+' mentions</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
+ renderMemberFilter();
+ const connected=(data.groups||[]).filter(g=>g.status==='active').length,history=(data.groups||[]).length-connected,total=connected+history;
+ document.getElementById('groupTotal').textContent=total;
+ document.getElementById('connectedGroupCount').textContent=connected;
+ document.getElementById('historyGroupCount').textContent=history;
+ document.getElementById('groupDonut').style.background=total?'conic-gradient(#d8a900 0 '+(connected/total*100)+'%,#c9c9c9 '+(connected/total*100)+'% 100%)':'#e7e2d5';
+ document.getElementById('quickTaskBtn').style.display=['Owner','Admin','Group Manager'].includes(data.role)?'':'none';
+ document.getElementById('quickAnnouncementBtn').style.display=['Owner','Admin','Channel Manager'].includes(data.role)?'':'none';
+ document.getElementById('groupCards').innerHTML=data.groups.map(g=>'<button class="group-card" '+(g.status==='active'?'onclick="selectGroup('+g.chat_id+')"':'disabled')+'><strong>'+esc(g.title||('Telegram Group '+g.chat_id))+'</strong><small>'+esc(g.type)+' · ID '+g.chat_id+'</small><small>'+Number(g.members_count||0).toLocaleString()+' members · '+Number(g.messages_week||0).toLocaleString()+' messages · '+Number(g.mentions_week||0).toLocaleString()+' mentions</small><span class="group-status '+(g.status==='active'?'':'off')+'">'+(g.status==='active'?'Connected':'Removed')+'</span></button>').join('')||'<div class="empty">No groups detected yet. Add Nova to a Telegram group or send a message in an existing group.</div>';
  document.getElementById('statMembers').textContent=s.members.toLocaleString();document.getElementById('statActive').textContent=s.active.toLocaleString();document.getElementById('statMessages').textContent=(s.messages_week||0).toLocaleString();document.getElementById('statMentions').textContent=(s.mentions_week||0).toLocaleString();document.getElementById('statMentioned').textContent=(s.mentions_received_week||0).toLocaleString();document.getElementById('statPending').textContent=s.tasks_pending.toLocaleString();document.getElementById('statAnnouncements').textContent=s.announcements.toLocaleString();
  document.getElementById('pendingFoot').textContent=s.tasks_pending;document.getElementById('progressFoot').textContent=s.tasks_progress;document.getElementById('doneFoot').textContent=s.tasks_done;
  const vals=[s.tasks_pending,s.tasks_progress,s.tasks_done],max=Math.max(1,...vals);
