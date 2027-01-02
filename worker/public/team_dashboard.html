@@ -102,6 +102,7 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
 .quick-action{min-width:0;min-height:94px;border:1px solid #e3c85c;border-radius:12px;background:linear-gradient(145deg,#fffef9,#fff8dc);color:#16130a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:12px;box-shadow:0 3px 12px #b28a1710}
 .quick-action:hover{border-color:#c29400;background:#fff1b8;transform:translateY(-1px)}
 .quick-action .quick-icon{width:35px;height:35px;border-radius:50%;background:#0a0a0a;color:#f2ca37;display:grid;place-items:center;font-size:18px}
+.broadcast-form{padding:16px;display:grid;gap:10px}.broadcast-form label{font-size:11px;font-weight:800;letter-spacing:.8px;color:#76601b}.broadcast-form textarea{width:100%;min-height:160px;resize:vertical;border:1px solid #e4d9b8;border-radius:12px;padding:13px;background:#fffdf8;color:#171717;outline-color:#d8aa17}.broadcast-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.broadcast-foot small{color:#8a8069}.broadcast-result{padding:0 16px;font-size:12px}.broadcast-result:empty{display:none}.broadcast-result .ok{color:#21834e}.broadcast-result .bad{color:#a35c22}@media(max-width:700px){.broadcast-form textarea{min-height:130px}.broadcast-foot .btn{width:100%}}
 .group-ring{display:flex;align-items:center;justify-content:center;gap:24px;min-height:190px;padding:16px}
 .donut{width:150px;height:150px;border-radius:50%;display:grid;place-items:center;flex:none;background:conic-gradient(#d8a900 0 75%,#d9d9d9 75% 100%);position:relative}
 .donut:before{content:"";position:absolute;inset:20px;background:#fff;border-radius:50%}
@@ -133,6 +134,7 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
   <button data-view="roles"><span class="ico">♧</span>Admin &amp; Roles</button>
   <button data-view="tasks"><span class="ico">☑</span>Tasks</button>
   <button data-view="announcements"><span class="ico">▤</span>Announcements</button>
+  <button data-view="broadcast"><span class="ico">➤</span>Broadcast</button>
   <button data-view="activity"><span class="ico">◷</span>Activity Logs</button>
  </nav>
  <div class="side-help"><strong>Need Help?</strong><p>Manage your team securely from the Nova Mini App.</p><button onclick="showToast('Use /help in Nova for bot commands.')">View Help →</button></div>
@@ -195,6 +197,15 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
   </section>
   <section class="view" id="view-roles"><div class="section-head"><div><h2>Admin &amp; Roles</h2><p>Only the Owner can grant or revoke elevated roles.</p></div><button class="btn" id="addRoleBtn">＋ Add Admin</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>USER</th><th>TELEGRAM ID</th><th>ROLE</th><th>ADDED</th><th>ACTION</th></tr></thead><tbody id="rolesTable"></tbody></table></div></div></section>
   <section class="view" id="view-tasks"><div class="section-head"><div><h2>Tasks</h2><p>Create and track team work.</p></div><button class="btn" id="addTaskBtn">＋ New Task</button></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>STATUS</th><th>CREATED</th><th>UPDATE</th></tr></thead><tbody id="tasksTable"></tbody></table></div></div></section>
+  <section class="view" id="view-broadcast">
+   <div class="section-head"><div><h2>Broadcast to All Groups</h2><p>Send one message to every active Telegram group connected to Nova.</p></div><span class="role-tag">Owner / Admin only</span></div>
+   <div class="card panel">
+    <div class="panel-title"><div><strong>New Broadcast</strong><div class="panel-sub">Messages are delivered to all active groups.</div></div><span class="role-tag">Telegram</span></div>
+    <div class="broadcast-form"><label for="broadcastText">MESSAGE</label><textarea id="broadcastText" maxlength="4000" placeholder="Write your message for all connected groups…"></textarea>
+     <div class="broadcast-foot"><small id="broadcastCharCount">0 / 4000</small><button class="btn" id="sendBroadcastBtn" type="button">➤ Send to all groups</button></div>
+     <p class="panel-sub">For photos, videos, documents or forwarded content: send the content to Nova in Telegram, reply to it with <strong>/broadcast</strong>. The bot copies that message to every active group.</p>
+    </div><div id="broadcastResult" class="broadcast-result" aria-live="polite"></div>
+   </div></section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
   <section class="view" id="view-activity"><div class="section-head"><div><h2>Activity Logs</h2><p>Audit trail for administrative actions.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>ACTOR ID</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody id="logsTable"></tbody></table></div></div></section>
  </div>
@@ -209,7 +220,7 @@ function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function date(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?'—':d.toLocaleString()}
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2600)}
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
-function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
+function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',announcements:'Announcements',broadcast:'Broadcast',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true)}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
 document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
 document.addEventListener('click',e=>{const side=document.getElementById('sidebar');if(side.classList.contains('open')&&!side.contains(e.target)&&!e.target.closest('#hamb'))side.classList.remove('open')});
@@ -326,6 +337,15 @@ function closeModal(){document.getElementById('modalBack').classList.remove('sho
 async function saveRole(){try{await api('roles','POST',{user_id:document.getElementById('fId').value,display_name:document.getElementById('fName').value,username:document.getElementById('fUsername').value,role:document.getElementById('fRole').value});closeModal();showToast('Role saved.');await loadData()}catch(e){showToast(e.message)}}
 async function saveTask(){try{await api('tasks','POST',{title:document.getElementById('fTitle').value,description:document.getElementById('fBody').value});closeModal();showToast('Task created.');await loadData()}catch(e){showToast(e.message)}}
 async function saveAnnouncement(){try{await api('announcements','POST',{title:document.getElementById('fTitle').value,body:document.getElementById('fBody').value});closeModal();showToast('Announcement published.');await loadData()}catch(e){showToast(e.message)}}
+document.getElementById('broadcastText').addEventListener('input',e=>{document.getElementById('broadcastCharCount').textContent=e.target.value.length+' / 4000'});
+document.getElementById('sendBroadcastBtn').onclick=async()=>{
+ const text=document.getElementById('broadcastText').value.trim();if(!text){showToast('Broadcast message ရေးပါ။');return}
+ if(!confirm('Active Telegram Group အားလုံးကို ဒီစာပို့မှာ သေချာပါသလား။'))return;
+ const btn=document.getElementById('sendBroadcastBtn'),out=document.getElementById('broadcastResult');btn.disabled=true;btn.textContent='Sending…';out.textContent='';
+ try{const result=await api('broadcast','POST',{text});out.innerHTML='<p class="ok">ပို့ပြီးပါပြီ — '+result.sent+'/'+result.total+' Groups အောင်မြင်။'+(result.failed?' '+result.failed+' Groups မအောင်မြင်။':'')+'</p>';if(result.failed)out.innerHTML+=result.results.filter(x=>!x.ok).map(x=>'<p class="bad">'+esc(x.title)+': '+esc(x.error)+'</p>').join('');document.getElementById('broadcastText').value='';document.getElementById('broadcastCharCount').textContent='0 / 4000';showToast('Broadcast result updated.')}
+ catch(e){out.innerHTML='<p class="bad">'+esc(e.message)+'</p>';showToast(e.message)}
+ finally{btn.disabled=false;btn.textContent='➤ Send to all groups'}
+};
 document.getElementById('addRoleBtn').onclick=()=>openModal('role');document.getElementById('addTaskBtn').onclick=()=>openModal('task');document.getElementById('addAnnouncementBtn').onclick=()=>openModal('announcement');
 loadData();
 </script></body></html>
