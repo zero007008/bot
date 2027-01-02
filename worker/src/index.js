@@ -252,6 +252,26 @@ async function processCommand(env, message, chat, user, command, args) {
     await audit(env.DB, user.id, "broadcast_sent", "telegram_groups", "all_active", { source_chat_id: chatId, source_message_id: replied.message_id, sent, failed: failed.map((r) => ({ chat_id: r.chat_id, error: r.error })) });
     const details = failed.slice(0, 5).map((r) => "• " + r.title + ": " + r.error).join("\n");
     await sendText(env, chatId, "Broadcast ပြီးပါပြီ။\nပို့ပြီး: " + sent + "\nမူရင်း Group မှာ ရှိပြီးသား: " + skipped + (failed.length ? "\nမအောင်မြင်: " + failed.length + "\n" + details : ""));
+  } else if (command === "save") {
+    if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Group Admin/Owner များသာ /save ကို အသုံးပြုနိုင်ပါတယ်။"); return; }
+    const original = message.reply_to_message;
+    if (!original?.message_id) { await sendText(env, chatId, "သိမ်းချင်တဲ့ Message ကို Reply လုပ်ပြီး /save လို့ပို့ပါ။"); return; }
+    const media = original.photo?.at(-1) || original.document || original.video || original.animation || original.audio || original.voice || original.video_note || original.sticker || null;
+    const contentType = original.photo ? "photo" : original.document ? "document" : original.video ? "video" : original.animation ? "animation" : original.audio ? "audio" : original.voice ? "voice" : original.video_note ? "video_note" : original.sticker ? "sticker" : original.text ? "text" : "message";
+    const sender = original.from || {};
+    const savedByName = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || String(user.id);
+    const senderName = [sender.first_name, sender.last_name].filter(Boolean).join(" ") || sender.username || (sender.id ? String(sender.id) : "Unknown");
+    const groupTitle = chat.title || chat.username || "Private chat";
+    const savedAt = now();
+    const result = await env.DB.prepare(`INSERT INTO saved_messages
+      (id,chat_id,message_id,group_title,sender_id,sender_name,sender_username,content_type,text_content,file_id,file_unique_id,original_date,saved_by,saved_by_name,saved_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,message_id) DO NOTHING`)
+      .bind(crypto.randomUUID(), chatId, original.message_id, groupTitle, sender.id || null, senderName, sender.username || "",
+        contentType, clean(original.text || original.caption || "", 4000), media?.file_id || "", media?.file_unique_id || "",
+        original.date ? new Date(original.date * 1000).toISOString() : "", user.id, savedByName, savedAt).run();
+    const inserted = Number(result?.meta?.changes || 0) > 0;
+    await audit(env.DB, user.id, inserted ? "message_saved" : "message_save_duplicate", "saved_message", chatId + ":" + original.message_id, { content_type: contentType });
+    await sendText(env, chatId, inserted ? "Message ကို Database ထဲ သိမ်းပြီးပါပြီ။ Dashboard ရဲ့ Saved Messages မှာ ကြည့်နိုင်ပါတယ်။" : "ဒီ Message ကို အရင်က သိမ်းပြီးသားပါ။");
   } else if (command === "autosave") {
     if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
     const enabled = args.toLowerCase() === "on";
@@ -550,6 +570,29 @@ async function teamApi(request, env, url) {
     const sent = results.filter((r) => r.ok).length, failed = results.filter((r) => !r.ok);
     await audit(db, user.id, "dashboard_broadcast_sent", "telegram_groups", "all_active", { sent, failed: failed.map((r) => ({ chat_id: r.chat_id, error: r.error })) });
     return json({ ok: true, total: results.length, sent, failed: failed.length, results });
+  }
+  if (path === "/team/api/saved-messages" && request.method === "GET") {
+    if (!["owner", "admin"].includes(role)) return json({ ok: false, error: "Only the Owner or Admin can view saved messages." }, 403);
+    const limit = Math.max(1, Math.min(50, Number(url.searchParams.get("limit") || 30)));
+    const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+    const q = clean(url.searchParams.get("q"), 100);
+    const groupId = url.searchParams.get("group_id") || "all";
+    let where = "1=1", params = [];
+    if (groupId !== "all") {
+      const gid = Number(groupId);
+      if (!Number.isSafeInteger(gid)) return json({ ok: false, error: "Invalid group filter." }, 400);
+      where += " AND chat_id=?";
+      params.push(gid);
+    }
+    if (q) {
+      where += " AND (text_content LIKE ? OR sender_name LIKE ? OR sender_username LIKE ? OR group_title LIKE ? OR content_type LIKE ?)";
+      const pattern = "%" + q + "%";
+      params.push(pattern, pattern, pattern, pattern, pattern);
+    }
+    const total = (await db.prepare("SELECT COUNT(*) AS n FROM saved_messages WHERE " + where).bind(...params).first())?.n || 0;
+    const rows = (await db.prepare("SELECT id,chat_id,message_id,group_title,sender_id,sender_name,sender_username,content_type,text_content,original_date,saved_by,saved_by_name,saved_at FROM saved_messages WHERE " + where + " ORDER BY saved_at DESC LIMIT ? OFFSET ?")
+      .bind(...params, limit, offset).all()).results || [];
+    return json({ ok: true, messages: rows, total, limit, offset, query: q });
   }
   if (path === "/team/api/announcements" && request.method === "POST") {
     if (!["owner", "admin", "channel_manager"].includes(role)) return json({ ok: false, error: "You do not have permission for this action." }, 403);
