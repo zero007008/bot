@@ -89,6 +89,16 @@ async function telegram(env, method, payload = {}) {
 async function sendText(env, chatId, text, extra = {}) {
   return telegram(env, "sendMessage", { chat_id: chatId, text: String(text).slice(0, 4096), ...extra });
 }
+async function broadcastToActiveGroups(env, sendOne) {
+  const groups = (await env.DB.prepare("SELECT chat_id,title FROM bot_groups WHERE status='active' ORDER BY title COLLATE NOCASE").all()).results || [];
+  if (!groups.length) throw new Error("Nova ချိတ်ဆက်ထားတဲ့ Active Group မရှိသေးပါ။");
+  const results = [];
+  for (const group of groups) {
+    try { const messageId = await sendOne(group.chat_id); results.push({ chat_id: group.chat_id, title: group.title || String(group.chat_id), ok: true, message_id: messageId }); }
+    catch (error) { results.push({ chat_id: group.chat_id, title: group.title || String(group.chat_id), ok: false, error: String(error.message || error).slice(0, 180) }); }
+  }
+  return results;
+}
 async function enqueueMtprotoScan(db, chatId, stamp = now()) {
   const key = "mtproto_scan:" + String(chatId);
   const value = JSON.stringify({
@@ -230,12 +240,17 @@ async function processCommand(env, message, chat, user, command, args) {
     const count = await sendMentions(env, chatId);
     await sendText(env, chatId, `Nova Database ထဲရှိ Member စာရင်းမှ ${count} ယောက်ကို mention လုပ်ထားပါတယ်။`);
   } else if (command === "broadcast") {
-    if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
-    const target = await env.DB.prepare("SELECT value FROM bot_settings WHERE key='group_chat_id'").first();
-    const targetId = target ? Number(target.value) : chatId;
-    if (!args) { await sendText(env, chatId, "အသုံးပြုပုံ: /broadcast စာသား"); return; }
-    await sendText(env, targetId, args);
-    if (targetId !== chatId) await sendText(env, chatId, "Group ထဲသို့ ပို့ပြီးပါပြီ။");
+    if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Owner/Admin များသာ Broadcast ပို့နိုင်ပါတယ်။"); return; }
+    const replied = message.reply_to_message;
+    if (!replied?.message_id) { await sendText(env, chatId, "အသုံးပြုပုံ: ပို့ချင်တဲ့ စာ/ဓာတ်ပုံ/ဖိုင်ကို Reply လုပ်ပြီး /broadcast လို့ပို့ပါ။\nချိတ်ဆက်ထားတဲ့ Active Group အားလုံးကို ပို့ပေးပါမယ်။"); return; }
+    const results = await broadcastToActiveGroups(env, async (targetId) => {
+      const copied = await telegram(env, "copyMessage", { chat_id: targetId, from_chat_id: chatId, message_id: replied.message_id });
+      return copied.message_id;
+    });
+    const sent = results.filter((r) => r.ok).length, failed = results.filter((r) => !r.ok);
+    await audit(env.DB, user.id, "broadcast_sent", "telegram_groups", "all_active", { source_chat_id: chatId, source_message_id: replied.message_id, sent, failed: failed.map((r) => ({ chat_id: r.chat_id, error: r.error })) });
+    const details = failed.slice(0, 5).map((r) => "• " + r.title + ": " + r.error).join("\n");
+    await sendText(env, chatId, "Broadcast ပြီးပါပြီ။\nအောင်မြင်: " + sent + "/" + results.length + (failed.length ? "\nမအောင်မြင်: " + failed.length + "\n" + details : ""));
   } else if (command === "autosave") {
     if (!(await isAdmin(env, chatId, user.id))) { await sendText(env, chatId, "Admin များသာ အသုံးပြုနိုင်ပါတယ်။"); return; }
     const enabled = args.toLowerCase() === "on";
@@ -506,6 +521,16 @@ async function teamApi(request, env, url) {
     await db.prepare("UPDATE team_tasks SET status=?,updated_at=? WHERE id=?").bind(status, now(), id).run();
     await audit(db, user.id, "task_updated", "task", id, { status });
     return json({ ok: true });
+  }
+  if (path === "/team/api/broadcast" && request.method === "POST") {
+    if (!["owner", "admin"].includes(role)) return json({ ok: false, error: "Only the Owner or Admin can broadcast to all groups." }, 403);
+    const body = await request.json().catch(() => ({}));
+    const text = clean(body.text, 4000);
+    if (!text) return json({ ok: false, error: "Broadcast message is required." }, 400);
+    const results = await broadcastToActiveGroups(env, async (chatId) => (await sendText(env, chatId, text)).message_id);
+    const sent = results.filter((r) => r.ok).length, failed = results.filter((r) => !r.ok);
+    await audit(db, user.id, "dashboard_broadcast_sent", "telegram_groups", "all_active", { sent, failed: failed.map((r) => ({ chat_id: r.chat_id, error: r.error })) });
+    return json({ ok: true, total: results.length, sent, failed: failed.length, results });
   }
   if (path === "/team/api/announcements" && request.method === "POST") {
     if (!["owner", "admin", "channel_manager"].includes(role)) return json({ ok: false, error: "You do not have permission for this action." }, 403);
