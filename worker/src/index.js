@@ -278,6 +278,28 @@ async function processCommand(env, message, chat, user, command, args) {
     await env.DB.prepare("INSERT INTO bot_settings(key,value,updated_at) VALUES('auto_save_enabled',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
       .bind(enabled ? "true" : "false", now()).run();
     await sendText(env, chatId, enabled ? "Auto-save ဖွင့်ပြီးပါပြီ။" : "Auto-save ပိတ်ပြီးပါပြီ။");
+  } else if (command === "activity/members" || (command === "activity" && args.trim().toLowerCase() === "members")) {
+    if (!isGroup(chat)) { await sendText(env, chatId, "ဒီ command ကို Group ထဲမှာ အသုံးပြုပါ။"); return; }
+    const day = dayKey();
+    const totals = await env.DB.prepare("SELECT COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT user_id) AS people FROM activity_counts WHERE chat_id=? AND day=?")
+      .bind(chatId, day).first();
+    const totalMessages = Number(totals?.messages || 0);
+    if (!totalMessages) { await sendText(env, chatId, "ဒီနေ့ Activity Message မရှိသေးပါ။"); return; }
+    const rows = (await env.DB.prepare(`SELECT a.user_id,a.name,COALESCE(m.username,'') AS username,
+        SUM(a.message_count) AS messages
+      FROM activity_counts a
+      LEFT JOIN members m ON m.chat_id=a.chat_id AND m.user_id=a.user_id
+      WHERE a.chat_id=? AND a.day=?
+      GROUP BY a.user_id,a.name,m.username
+      ORDER BY messages DESC,a.name COLLATE NOCASE
+      LIMIT 20`).bind(chatId, day).all()).results || [];
+    const lines = rows.map((row, index) => {
+      const sender = row.username ? "@" + row.username : (row.name || String(row.user_id));
+      const count = Number(row.messages || 0);
+      const percent = (count / totalMessages * 100).toFixed(1);
+      return `${index + 1}. ${sender} — ${count} messages (${percent}%)`;
+    });
+    await sendText(env, chatId, `ဒီနေ့ Member Activity (Yangon)\nAll Messages: ${totalMessages}\nActive Members: ${totals?.people || 0}\n\n${lines.join("\n")}\n\nTop ${rows.length} members`);
   } else if (command === "activity") {
     const day = dayKey();
     const totals = await env.DB.prepare("SELECT COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT user_id) AS people FROM activity_counts WHERE chat_id=? AND day=?")
@@ -326,7 +348,7 @@ async function handleUpdate(env, update) {
   }
   if (!user || user.is_bot) return;
   const raw = message.text || "";
-  const match = raw.match(/^\/(\w+)(?:@\w+)?(?:\s+([\s\S]*))?$/);
+  const match = raw.match(/^\\/([\\w/]+)(?:@\\w+)?(?:\\s+([\\s\\S]*))?$/);
   if (match) {
     try { await processCommand(env, message, chat, user, match[1].toLowerCase(), match[2] || ""); }
     catch (error) { await sendText(env, chat.id, "Nova error: " + String(error.message || error).slice(0, 250)); }
