@@ -424,27 +424,44 @@ async function teamApi(request, env, url) {
     return json({ ok: true, days, daily, active_members_total: activeMembers, top_members: topMembers, groups: groupStats });
   }
   if (path === "/team/api/members" && request.method === "GET") {
-    const groups = (await db.prepare("SELECT chat_id FROM bot_groups WHERE status='active'").all()).results || [];
+    const includeHistory = url.searchParams.get("include_history") === "1";
+    const groups = (await db.prepare("SELECT chat_id FROM bot_groups WHERE status='active' OR ?=1").bind(includeHistory ? 1 : 0).all()).results || [];
     const allIds = groups.map((g) => g.chat_id);
     const requested = url.searchParams.get("group_id") || "all";
     let scope = allIds;
-    if (requested !== "all") {
-      const gid = Number(requested);
-      if (!Number.isSafeInteger(gid) || !allIds.includes(gid)) return json({ ok: false, error: "This group is not currently active for Nova." }, 404);
-      scope = [gid];
-    }
-    const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 100)));
-    const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
-    const q = clean(url.searchParams.get("q"), 100);
-    if (!scope.length) return json({ ok: true, members: [], total: 0, limit, offset, query: q });
-    const marks = scope.map(() => "?").join(",");
-    let where = `m.chat_id IN (${marks})`, params = [...scope];
-    if (q) { where += " AND (m.name LIKE ? OR m.username LIKE ? OR CAST(m.user_id AS TEXT) LIKE ?)"; const pattern = `%${q}%`; params.push(pattern, pattern, pattern); }
-    const total = (await db.prepare(`SELECT COUNT(*) AS n FROM members m WHERE ${where}`).bind(...params).first())?.n || 0;
-    const rows = (await db.prepare(`SELECT m.user_id,m.name,m.last_seen AS seen,m.chat_id,COALESCE(g.title,CAST(m.chat_id AS TEXT)) AS group_title
-      FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat_id WHERE ${where} ORDER BY m.last_seen DESC LIMIT ? OFFSET ?`)
-      .bind(...params, limit, offset).all()).results || [];
-    return json({ ok: true, members: rows, total, limit, offset, query: q });
+    if (requested !== "all") { const gid = Number(requested); if (!Number.isSafeInteger(gid) || !allIds.includes(gid)) return json({ ok:false,error:"This group is not available in the selected scope." },404); scope=[gid]; }
+    const limit = Math.max(1,Math.min(100,Number(url.searchParams.get("limit")||100)));
+    const offset = Math.max(0,Number(url.searchParams.get("offset")||0));
+    const q = clean(url.searchParams.get("q"),100);
+    const status = clean(url.searchParams.get("status"),16);
+    if (!scope.length) return json({ok:true,members:[],total:0,limit,offset,query:q});
+    const marks=scope.map(()=>" ?".trim()).join(",");
+    let where="m.chat_id IN ("+marks+")",params=[...scope];
+    if(q){where+=" AND (m.name LIKE ? OR m.username LIKE ? OR CAST(m.user_id AS TEXT) LIKE ? OR COALESCE(meta.value,'') LIKE ?)";const p="%"+q+"%";params.push(p,p,p,p);}
+    if(["Active","Inactive","Bot","Deleted"].includes(status)){where+=" AND COALESCE(meta.value,'') LIKE ?";params.push('%"member_status":"'+status+'"%');}
+    const join=" FROM members m LEFT JOIN bot_groups g ON g.chat_id=m.chat_id LEFT JOIN bot_settings meta ON meta.key='member_meta:' || CAST(m.chat_id AS TEXT) || ':' || CAST(m.user_id AS TEXT) ";
+    const total=(await db.prepare("SELECT COUNT(*) AS n"+join+"WHERE "+where).bind(...params).first())?.n||0;
+    const rows=(await db.prepare("SELECT m.user_id,m.name,m.username,m.last_seen AS seen,m.chat_id,COALESCE(g.title,CAST(m.chat_id AS TEXT)) AS group_title,g.status AS group_status,meta.value AS meta_json"+join+"WHERE "+where+" ORDER BY m.name COLLATE NOCASE LIMIT ? OFFSET ?").bind(...params,limit,offset).all()).results||[];
+    const membersOut=rows.map(m=>{let meta={};try{meta=JSON.parse(m.meta_json||"{}")}catch{}return {...m,nucs_id:clean(meta.nucs_id,40),member_status:["Active","Inactive","Bot","Deleted"].includes(meta.member_status)?meta.member_status:"Active",activity_pct:Number(meta.activity_pct)||0,source:meta.source||"live"};});
+    return json({ok:true,members:membersOut,total,limit,offset,query:q,include_history:includeHistory});
+  }
+  const memberMatch = path.match(/^\/team\/api\/members\/(-?\d+)\/(\d+)$/);
+  if (memberMatch && request.method === "PATCH") {
+    if (!["owner","admin"].includes(role)) return json({ok:false,error:"Only the Owner or Admin can edit member records."},403);
+    const chatId=Number(memberMatch[1]),targetId=Number(memberMatch[2]);
+    if(!Number.isSafeInteger(chatId)||!Number.isSafeInteger(targetId)||targetId<=0) return json({ok:false,error:"Invalid member identifier."},400);
+    const exists=await db.prepare("SELECT user_id FROM members WHERE chat_id=? AND user_id=?").bind(chatId,targetId).first();
+    if(!exists) return json({ok:false,error:"Member record not found."},404);
+    const body=await request.json().catch(()=>({}));
+    const nucsId=clean(body.nucs_id,40),memberStatus=clean(body.member_status,16)||"Active";
+    if(nucsId&&!/^NUCS-[A-Za-z0-9-]{4,32}$/i.test(nucsId)) return json({ok:false,error:"NUCS ID format must look like NUCS-2610962."},400);
+    if(!["Active","Inactive","Bot","Deleted"].includes(memberStatus)) return json({ok:false,error:"Invalid member status."},400);
+    const key="member_meta:"+chatId+":"+targetId,existing=await db.prepare("SELECT value FROM bot_settings WHERE key=?").bind(key).first();
+    let meta={};try{meta=JSON.parse(existing?.value||"{}")}catch{}
+    meta.nucs_id=nucsId;meta.member_status=memberStatus;meta.updated_at=now();meta.updated_by=user.id;meta.source="dashboard_edit";
+    await db.prepare("INSERT INTO bot_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(meta),now()).run();
+    await audit(db,user.id,"member_profile_updated","member",chatId+":"+targetId,{nucs_id_changed:true,member_status:memberStatus});
+    return json({ok:true,member:{chat_id:chatId,user_id:targetId,nucs_id:nucsId,member_status:memberStatus}});
   }
   const roleMatch = path.match(/^\/team\/api\/roles\/(\d+)$/);
   if (path === "/team/api/roles" && request.method === "POST") {
