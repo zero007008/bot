@@ -109,6 +109,7 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
 .donut-center{z-index:1;text-align:center;font-weight:800;font-size:25px;color:#111}
 .donut-center small{display:block;font-size:11px;font-weight:600;color:#777}
 .legend{display:grid;gap:13px}.legend-item{display:flex;align-items:center;gap:9px;font-size:12px;color:#3d392f}.legend-dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#d8a900}.legend-dot.grey{background:#c9c9c9}
+#activityDailyChart{min-height:190px}.activity-share{color:#866300;font-weight:800}
 @media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.quick-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){
  .topbar{padding:0 13px}.content{padding:16px 12px 28px}
@@ -136,7 +137,8 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
   <button data-view="saved" id="savedNavBtn" style="display:none"><span class="ico">▣</span>Saved Messages</button>
   <button data-view="announcements"><span class="ico">▤</span>Announcements</button>
   <button data-view="broadcast"><span class="ico">➤</span>Broadcast</button>
-  <button data-view="activity"><span class="ico">◷</span>Activity Logs</button>
+  <button data-view="activity"><span class="ico">◷</span>Activity</button>
+  <button data-view="logs"><span class="ico">▤</span>Activity Logs</button>
  </nav>
  <div class="side-help"><strong>Need Help?</strong><p>Manage your team securely from the Nova Mini App.</p><button onclick="showToast('Use /help in Nova for bot commands.')">View Help →</button></div>
  <div class="profile"><div class="avatar" id="sideAvatar">N</div><div><strong id="sideName">Nova User</strong><small id="sideRole">Member</small></div></div>
@@ -214,7 +216,21 @@ th{color:#766b4d;border-color:#e9e0cb}td{border-color:#f0ebdf;color:#28261f}
    <div style="display:flex;justify-content:center;margin-top:14px"><button class="btn ghost" id="loadMoreSavedBtn" style="display:none">Load more</button></div>
   </section>
   <section class="view" id="view-announcements"><div class="section-head"><div><h2>Announcements</h2><p>Publish updates for the team dashboard.</p></div><button class="btn" id="addAnnouncementBtn">＋ New Announcement</button></div><div id="announcementList" class="activity-list"></div></section>
-  <section class="view" id="view-activity"><div class="section-head"><div><h2>Activity Logs</h2><p>Audit trail for administrative actions.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>ACTOR ID</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody id="logsTable"></tbody></table></div></div></section>
+  <section class="view" id="view-activity">
+   <div class="section-head"><div><h2>Member Activity</h2><p>Message activity and participation across the selected Telegram group scope · last 7 days.</p></div><button class="btn soft" id="refreshActivityBtn">↻ Refresh</button></div>
+   <div class="stats">
+    <div class="card stat"><div><div class="stat-label">Total Messages</div><div class="stat-value" id="activityTotalMessages">—</div><span class="trend">Last 7 days</span></div><div class="stat-icon">✉</div></div>
+    <div class="card stat"><div><div class="stat-label">Active Members</div><div class="stat-value" id="activityActiveMembers">—</div><span class="trend">Sent messages</span></div><div class="stat-icon">♙</div></div>
+    <div class="card stat"><div><div class="stat-label">Average / Day</div><div class="stat-value" id="activityDailyAverage">—</div><span class="trend">Messages per day</span></div><div class="stat-icon">◷</div></div>
+    <div class="card stat"><div><div class="stat-label">Top Contributor</div><div class="stat-value" id="activityTopMember" style="font-size:18px;overflow-wrap:anywhere">—</div><span class="trend" id="activityTopShare">—</span></div><div class="stat-icon">★</div></div>
+   </div>
+   <div class="grid-main">
+    <div class="card panel"><div class="panel-title"><strong>Daily Messages</strong><span class="panel-sub">7-day trend</span></div><div id="activityDailyChart" class="chart"></div><div class="chart-foot"><div><small>Highest day</small><strong id="activityPeakDay">—</strong></div><div><small>Peak messages</small><strong id="activityPeakMessages">—</strong></div><div><small>Period</small><strong>7 days</strong></div></div></div>
+    <div class="card panel"><div class="panel-title"><strong>Top Members</strong><span class="panel-sub">By message count</span></div><div class="table-wrap"><table><thead><tr><th>MEMBER</th><th>MESSAGES</th><th>SHARE</th></tr></thead><tbody id="activityMembersTable"></tbody></table></div></div>
+   </div>
+   <div class="card panel"><div class="panel-title"><strong>Group Activity</strong><span class="panel-sub">Selected scope</span></div><div class="table-wrap"><table><thead><tr><th>GROUP</th><th>ACTIVE MEMBERS</th><th>MESSAGES</th></tr></thead><tbody id="activityGroupsTable"></tbody></table></div></div>
+  </section>
+  <section class="view" id="view-logs"><div class="section-head"><div><h2>Activity Logs</h2><p>Audit trail for administrative actions.</p></div></div><div class="card panel"><div class="table-wrap"><table><thead><tr><th>ACTOR ID</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody id="logsTable"></tbody></table></div></div></section>
  </div>
 </main>
 </div>
@@ -227,7 +243,7 @@ function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function date(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?'—':d.toLocaleString()}
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2600)}
 async function api(path,method='GET',body){const r=await fetch('/team/api/'+path,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':initData},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
-function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',saved:'Saved Messages',announcements:'Announcements',broadcast:'Broadcast',activity:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true);if(view==='saved')loadSavedMessages(true)}
+function navigate(view){currentView=view;document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('view-'+view).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const labels={dashboard:'Dashboard',members:'Team Members',roles:'Admin & Roles',tasks:'Tasks',saved:'Saved Messages',announcements:'Announcements',broadcast:'Broadcast',activity:'Activity',logs:'Activity Logs'};document.getElementById('pageTitle').textContent=labels[view];document.getElementById('sidebar').classList.remove('open');if(view==='members')loadMembers(true);if(view==='saved')loadSavedMessages(true);if(view==='activity')loadActivity()}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));
 document.getElementById('hamb').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
 document.addEventListener('click',e=>{const side=document.getElementById('sidebar');if(side.classList.contains('open')&&!side.contains(e.target)&&!e.target.closest('#hamb'))side.classList.remove('open')});
@@ -335,7 +351,31 @@ document.getElementById('savedSearch').addEventListener('input',e=>{
  savedSearchTimer=setTimeout(()=>loadSavedMessages(true),300);
 });
 document.getElementById('loadMoreSavedBtn').addEventListener('click',()=>loadSavedMessages(false));
-async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true)}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
+document.getElementById('refreshActivityBtn').addEventListener('click',()=>loadActivity());
+let activityRequest=0;
+async function loadActivity(){
+ const requestId=++activityRequest;
+ try{
+  const result=await api('analytics?group_id='+encodeURIComponent(selectedGroup)+'&days=7');
+  if(requestId!==activityRequest)return;
+  const daily=result.daily||[],members=result.top_members||[],groups=result.groups||[];
+  const total=Number(result.total_messages||0);
+  document.getElementById('activityTotalMessages').textContent=total.toLocaleString();
+  document.getElementById('activityActiveMembers').textContent=Number(result.active_members_total||0).toLocaleString();
+  document.getElementById('activityDailyAverage').textContent=Math.round(total/7).toLocaleString();
+  const top=members[0];
+  document.getElementById('activityTopMember').textContent=top?(top.username?'@'+top.username:top.name||top.user_id):'—';
+  document.getElementById('activityTopShare').textContent=top?Number(top.percentage||0).toFixed(1)+'% of messages':'No activity yet';
+  const max=Math.max(1,...daily.map(x=>Number(x.messages||0)));
+  document.getElementById('activityDailyChart').innerHTML=daily.map(x=>'<div class="bar-wrap"><div class="bar" title="'+Number(x.messages||0)+' messages" style="height:'+Math.max(4,Number(x.messages||0)/max*100)+'%"></div><div class="bar-label">'+esc(String(x.day||'').slice(5))+'</div></div>').join('')||'<div class="empty">No message activity in this period.</div>';
+  const peak=daily.reduce((a,b)=>Number(b.messages||0)>Number(a?.messages||0)?b:a,null);
+  document.getElementById('activityPeakDay').textContent=peak?String(peak.day).slice(5):'—';
+  document.getElementById('activityPeakMessages').textContent=peak?Number(peak.messages||0).toLocaleString():'—';
+  document.getElementById('activityMembersTable').innerHTML=members.map((m,i)=>'<tr><td><strong>'+(i+1)+'. '+esc(m.username?'@'+m.username:(m.name||m.user_id))+'</strong><div class="panel-sub">'+Number(m.active_days||0)+' active days</div></td><td>'+Number(m.messages||0).toLocaleString()+'</td><td>'+Number(m.percentage||0).toFixed(1)+'%</td></tr>').join('')||emptyRow(3,'No member activity recorded yet.');
+  document.getElementById('activityGroupsTable').innerHTML=groups.map(g=>'<tr><td><strong>'+esc(g.title||g.chat_id)+'</strong></td><td>'+Number(g.active_members||0).toLocaleString()+'</td><td>'+Number(g.messages||0).toLocaleString()+'</td></tr>').join('')||emptyRow(3,'No active groups in this scope.');
+ }catch(e){showToast('Activity: '+e.message)}
+}
+async function loadData(){try{if(!initData)throw Error('Telegram did not provide a signed session. Close this page and reopen it using the Mini App button inside Nova.');const suffix='?group_id='+encodeURIComponent(selectedGroup);data=await api('bootstrap'+suffix);render();if(currentView==='members')loadMembers(true);if(currentView==='activity')loadActivity()}catch(e){document.querySelector('.content').innerHTML='<div class="card panel" style="max-width:650px;margin:50px auto;text-align:center;padding:35px"><div style="font-size:32px">🔒</div><h2>Secure connection required</h2><p style="color:var(--muted);line-height:1.6">'+esc(e.message)+'</p><button class="btn" onclick="location.reload()">Try again</button></div>'}}
 async function loadMembers(reset=false){
  if(reset){memberOffset=0;memberRows=[]}
  const requestId=++memberRequest;
@@ -358,8 +398,8 @@ document.getElementById('loadMoreMembersBtn').addEventListener('click',()=>loadM
 document.getElementById('memberGroupFilter').addEventListener('change',e=>{memberGroupFilter=e.target.value;loadMembers(true)});
 document.getElementById('memberStatusFilter').addEventListener('change',e=>{memberStatusFilter=e.target.value;loadMembers(true)});
 document.getElementById('exportMembersBtn').addEventListener('click',exportMembersCsv);
-function selectGroup(id){selectedGroup=String(id);loadData()}
-document.getElementById('groupFilter').addEventListener('change',e=>{selectedGroup=e.target.value;loadData()});
+function selectGroup(id){selectedGroup=String(id);loadData();if(currentView==='activity')loadActivity()}
+document.getElementById('groupFilter').addEventListener('change',e=>{selectedGroup=e.target.value;loadData();if(currentView==='activity')loadActivity()});
 async function revokeRole(id){if(!confirm('Revoke elevated role for Telegram ID '+id+'?'))return;try{await api('roles/'+id,'DELETE');showToast('Role revoked.');await loadData()}catch(e){showToast(e.message)}}
 async function changeTask(id,status){try{await api('tasks/'+id,'PATCH',{status});showToast('Task updated.');await loadData()}catch(e){showToast(e.message)}}
 function openModal(kind){let title='',fields='',submit='';if(kind==='role'){title='Add Team Role';fields='<div class="field"><label>Telegram Numeric ID</label><input id="fId" inputmode="numeric" placeholder="Example: 123456789"></div><div class="field"><label>Display Name (optional)</label><input id="fName" placeholder="Member name"></div><div class="field"><label>Username (optional)</label><input id="fUsername" placeholder="@username"></div><div class="field"><label>Role</label><select id="fRole"><option value="admin">Admin</option><option value="channel_manager">Channel Manager</option><option value="group_manager">Group Manager</option><option value="moderator">Moderator</option></select></div>';submit='saveRole()'}else if(kind==='task'){title='Create Task';fields='<div class="field"><label>Task Title</label><input id="fTitle" placeholder="What needs to be done?"></div><div class="field"><label>Description</label><textarea id="fBody" placeholder="Add details…"></textarea></div>';submit='saveTask()'}else{title='New Announcement';fields='<div class="field"><label>Title</label><input id="fTitle" placeholder="Announcement title"></div><div class="field"><label>Message</label><textarea id="fBody" placeholder="Write an update for your team…"></textarea></div>';submit='saveAnnouncement()'}document.getElementById('modal').innerHTML='<h3>'+title+'</h3><p>Changes are saved to Nova’s persistent database.</p>'+fields+'<div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="'+submit+'">Save</button></div>';document.getElementById('modalBack').classList.add('show')}
