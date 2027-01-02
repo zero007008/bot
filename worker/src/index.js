@@ -348,7 +348,7 @@ async function handleUpdate(env, update) {
   }
   if (!user || user.is_bot) return;
   const raw = message.text || "";
-  const match = raw.match(/^\\/([\\w/]+)(?:@\\w+)?(?:\\s+([\\s\\S]*))?$/);
+  const match = raw.match(/^\/([\w\/]+)(?:@\w+)?(?:\s+([\s\S]*))?$/);
   if (match) {
     try { await processCommand(env, message, chat, user, match[1].toLowerCase(), match[2] || ""); }
     catch (error) { await sendText(env, chat.id, "Nova error: " + String(error.message || error).slice(0, 250)); }
