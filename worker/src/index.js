@@ -467,15 +467,19 @@ async function teamApi(request, env, url) {
       scope = [gid];
     }
     const days = Math.max(7, Math.min(30, Number(url.searchParams.get("days") || 7)));
-    if (!scope.length) return json({ ok: true, days, daily: [], top_members: [], groups: [] });
+    if (!scope.length) return json({ ok: true, days, daily: [], total_messages: 0, active_members_total: 0, top_members: [], groups: [] });
     const marks = scope.map(() => "?").join(",");
     const since = "-" + String(days - 1) + " days";
     const daily = (await db.prepare(`SELECT day,COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT user_id) AS active_members
       FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now',?) GROUP BY day ORDER BY day ASC`)
       .bind(...scope, since).all()).results || [];
-    const topMembers = (await db.prepare(`SELECT user_id,name,COALESCE(SUM(message_count),0) AS messages,COUNT(DISTINCT day) AS active_days
-      FROM activity_counts WHERE chat_id IN (${marks}) AND day>=date('now',?) GROUP BY user_id,name
-      ORDER BY messages DESC,active_days DESC LIMIT 10`).bind(...scope, since).all()).results || [];
+    const topMembers = (await db.prepare(`SELECT a.user_id,MAX(a.name) AS name,COALESCE(MAX(m.username),'') AS username,
+        COALESCE(SUM(a.message_count),0) AS messages,COUNT(DISTINCT a.day) AS active_days
+      FROM activity_counts a LEFT JOIN members m ON m.chat_id=a.chat_id AND m.user_id=a.user_id
+      WHERE a.chat_id IN (${marks}) AND a.day>=date('now',?)
+      GROUP BY a.user_id ORDER BY messages DESC,active_days DESC LIMIT 10`).bind(...scope, since).all()).results || [];
+    const totalMessages = daily.reduce((sum, row) => sum + Number(row.messages || 0), 0);
+    for (const member of topMembers) member.percentage = totalMessages ? Number((Number(member.messages || 0) / totalMessages * 100).toFixed(1)) : 0;
     const activeMembers = (await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM activity_counts
       WHERE chat_id IN (${marks}) AND day>=date('now',?)`).bind(...scope, since).first())?.n || 0;
     const groupStats = (await db.prepare(`SELECT g.chat_id,g.title,COALESCE(SUM(a.message_count),0) AS messages,
@@ -483,7 +487,7 @@ async function teamApi(request, env, url) {
       ON a.chat_id=g.chat_id AND a.day>=date('now',?) WHERE g.chat_id IN (${marks})
       GROUP BY g.chat_id,g.title ORDER BY messages DESC,g.title COLLATE NOCASE`)
       .bind(since, ...scope).all()).results || [];
-    return json({ ok: true, days, daily, active_members_total: activeMembers, top_members: topMembers, groups: groupStats });
+    return json({ ok: true, days, daily, total_messages: totalMessages, active_members_total: activeMembers, top_members: topMembers, groups: groupStats });
   }
   if (path === "/team/api/members" && request.method === "GET") {
     const includeHistory = url.searchParams.get("include_history") === "1";
