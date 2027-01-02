@@ -278,12 +278,14 @@ async function handleUpdate(env, update) {
   if (isGroup(chat) && user && !user.is_bot) {
     await saveObservedMember(env.DB, chat, user);
     const text = message.text || message.caption || "";
+    const day = dayKey();
+    // Mention entities must be recorded for commands and ordinary messages alike.
+    // Telegram sends @mentions and text_mention targets in message entities.
+    await recordMentions(env.DB, message, chat, user, day);
     if (!text.startsWith("/")) {
-      const day = dayKey();
       await env.DB.prepare(`INSERT INTO activity_counts(chat_id,user_id,day,name,message_count)
         VALUES(?,?,?,?,1) ON CONFLICT(chat_id,user_id,day) DO UPDATE SET name=excluded.name,message_count=activity_counts.message_count+1`)
         .bind(chat.id, user.id, day, [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || String(user.id)).run();
-      await recordMentions(env.DB, message, chat, user, day);
     }
   }
   if (!user || user.is_bot) return;
